@@ -6,9 +6,11 @@ import { buildView } from '../server/game/view.js';
 import { setup, sumDeltas } from './helpers.js';
 
 // 4 players, dealer seat 0, so seat 1 acts first. Seat 1 packs, then asks others.
-function packedSetup(opts) {
+// Only a player who has seen their cards can be asked, so the others see theirs (unless blind: true).
+function packedSetup({ blind = false, ...opts } = {}) {
   const s = setup(4, opts);
   s.act(1, 'pack');
+  if (!blind) for (const u of ['u0', 'u2', 'u3']) s.table.act(u, { type: 'see' });
   return s;
 }
 
@@ -29,7 +31,7 @@ test('friendly show: the packed asker sees the cards; nobody else does; no chips
     if (viewer === 'u3') continue; // their own cards follow the normal seen/blind rule
     assert.equal(buildView(table, viewer).seats[3].cards, null, `hidden from ${viewer}`);
   }
-  assert.equal(buildView(table, 'u3').me.cards, null, 'the asked player is still blind to their own cards');
+  assert.equal(buildView(table, 'u3').me.cards.length, 3, 'the asked player sees their own cards as before');
   assert.equal(buildView(table, 'u3').me.friendlyPrompt, null);
 
   assert.deepEqual(
@@ -54,6 +56,20 @@ test('friendly show: deny and timeout reveal nothing; one ask per player per han
   assert.equal(table.hand.friendly[3], undefined);
   assert.equal(buildView(table, 'u1').seats[3].cards, null);
   assert.equal(table.phase, 'playing', 'the timeout did not touch the hand');
+});
+
+test('friendly show: a blind player cannot be asked until they see their cards', () => {
+  const { table, events } = packedSetup({ blind: true });
+  assert.deepEqual(table.actionsFor('u1').friendly, [], 'nobody has seen yet');
+  assert.throws(() => table.friendlyShow('u1', 2), /has not seen their cards/);
+  assert.equal(table.hand.friendly[2], undefined);
+  assert.equal(events.some((e) => e.type === 'friendlyRequest'), false);
+
+  table.act('u3', { type: 'see' });
+  assert.deepEqual(table.actionsFor('u1').friendly, [3], 'only the player who has seen');
+  assert.throws(() => table.friendlyShow('u1', 0), /has not seen their cards/);
+  table.friendlyShow('u1', 3);
+  assert.equal(table.hand.friendly[3].from, 1);
 });
 
 test('friendly show: who may ask whom', () => {
@@ -88,6 +104,7 @@ test('friendly show: the asked player packing, the asker leaving, or the hand en
 
   const c = setup(3);
   c.act(1, 'pack');
+  c.table.act('u0', { type: 'see' });
   c.table.friendlyShow('u1', 0);
   c.act(2, 'pack'); // seat 0 wins: hand over while the ask is open
   assert.equal(c.ends.length, 1);
@@ -101,6 +118,7 @@ test('friendly show: the asked player packing, the asker leaving, or the hand en
 test('friendly show: accepted reveal stays with the asker through the result, and is logged', () => {
   const { table, act, ends } = setup(3, { hands: { 0: 'KS KH KD' } });
   act(1, 'pack');
+  table.act('u0', { type: 'see' });
   table.friendlyShow('u1', 0);
   table.friendlyReply('u0', true);
   act(2, 'pack');
@@ -146,6 +164,8 @@ test('friendly show over sockets: only the asker receives the cards', async () =
   const asker = s[first];
   assert.equal((await call(asker, 'act', { type: 'pack', seq: s[0].latest.seq })).ok, true);
   const target = [0, 1, 2].find((i) => i !== first && s[0].latest.seats[i] && !s[0].latest.seats[i].packed);
+  assert.match((await call(asker, 'friendlyShow', { seat: target })).error, /has not seen their cards/);
+  assert.equal((await call(s[target], 'act', { type: 'see' })).ok, true);
   await until(() => asker.latest.me.actions.friendly?.includes(target));
 
   assert.equal((await call(asker, 'friendlyShow', { seat: target })).ok, true);
@@ -155,7 +175,7 @@ test('friendly show over sockets: only the asker receives the cards', async () =
   assert.equal((await call(s[target], 'friendlyReply', { accept: true })).ok, true);
   await until(() => asker.latest.seats[target].cards);
 
-  for (const who of [s[other], s[3], s[target]]) {
+  for (const who of [s[other], s[3]]) { // the asked player saw their own cards first, so only these two
     for (const st of who.states) {
       if (st.phase !== 'playing') continue;
       assert.equal(st.seats[target]?.cards ?? null, null, 'never sent to anyone but the asker');

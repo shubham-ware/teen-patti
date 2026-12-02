@@ -612,15 +612,16 @@ export class Table extends EventEmitter {
   }
 
   // ---------- friendly show ----------
-  // A packed player asks a player still in the hand to show them their cards. The asked player
-  // accepts or denies (no answer in FRIENDLY_MS = deny). Free, and it never pauses the hand or
+  // A packed player asks a player still in the hand to show them their cards. Only a player who has
+  // seen their own cards can be asked: a blind player would be showing cards they haven't looked at.
+  // The asked player accepts or denies (no answer in FRIENDLY_MS = deny). Free, and it never pauses the hand or
   // touches the turn. Only the asker gets the cards; the table only hears who asked whom.
 
-  /** Seats a packed player may ask right now: still in, not asked by them yet, not busy with another ask. */
+  /** Seats a packed player may ask right now: still in, seen, not asked by them yet, not busy with another ask. */
   _friendlyTargets(seat) {
     const h = this.hand;
     if (Object.values(h.friendly).some((r) => r.from === seat)) return []; // one open ask at a time
-    return this._active().filter((t) => !h.friendly[t] && !h.friendlyAsked.includes(`${seat}:${t}`));
+    return this._active().filter((t) => h.players[t].seen && !h.friendly[t] && !h.friendlyAsked.includes(`${seat}:${t}`));
   }
 
   friendlyShow(userId, target) {
@@ -633,6 +634,7 @@ export class Table extends EventEmitter {
     if (this.seats[seat].leaving) fail('You are leaving the table');
     const t = Number(target);
     if (!Number.isInteger(t) || !h.players[t] || h.players[t].packed) fail('That player is not in the hand');
+    if (!h.players[t].seen) fail(`${this.seats[t].name} has not seen their cards yet`);
     if (h.friendlyAsked.includes(`${seat}:${t}`)) fail('You already asked that player this hand');
     if (Object.values(h.friendly).some((r) => r.from === seat)) fail('Wait for your first request to be answered');
     if (h.friendly[t]) fail(`${this.seats[t].name} is answering another request — try again in a moment`);

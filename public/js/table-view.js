@@ -410,6 +410,8 @@ export function createTableView({ send, getMe = () => null }) {
         const asks = row('act-sec friendly-asks');
         for (const t of targets) asks.appendChild(btn(nameOf(t), 'show me', 'btn-purple', () => send('friendlyShow', { seat: t })));
         actionBar.appendChild(asks);
+      } else if (v.phase === 'playing' && v.seats.some((x) => x?.inHand && !x.packed && !x.seen)) {
+        actionBar.appendChild(msg('You packed. Friendly show opens once a player still in has seen their cards'));
       } else {
         actionBar.appendChild(msg('You packed — next hand soon'));
       }
