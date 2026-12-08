@@ -237,6 +237,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       save(r);
     } catch (e) {
       pendingSave = r;
+      table.unsaved = new Set([...Object.keys(r.deltas), ...Object.keys(r.sideDeltas ?? {})].map(Number));
       console.error('[teen-patti] failed to save hand', e, JSON.stringify(r));
       table.setPaused('saveFailed');
       for (const id of online.keys()) {
@@ -343,6 +344,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       if (pendingSave) {
         db.applyHandResult(pendingSave); // still failing → throws, reply carries the error, table stays paused
         pendingSave = null;
+        table.unsaved = new Set();
         broadcastLeaderboard();
       }
       if (table.paused === 'saveFailed') table.setPaused(null);
@@ -401,6 +403,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       const idx = table.seatOf(id);
       if (idx === null) throw new Error('Sit down to tip');
       if (table.inLiveHand(id)) throw new Error('Tip between hands, or after you pack');
+      if (table.unsaved.has(id)) throw new Error('Your last hand is still being saved — try again in a moment');
       if (!TIP_AMOUNTS.includes(amount)) throw new Error('Pick 10, 50 or 100');
       if (desk.tipWait(id) > 0) throw new Error('Wait a moment before tipping again');
       if (amount > table.seats[idx].chips) throw new Error('Not enough chips');

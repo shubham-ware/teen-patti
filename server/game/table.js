@@ -53,6 +53,7 @@ export class Table extends EventEmitter {
     this.timer = null; // countdown / result timer
     this.turnTimer = null;
     this.paused = null; // null | 'saveFailed' | 'restarting': no new hand is dealt while set
+    this.unsaved = new Set(); // userIds with a hand result that failed to save (set by the app)
     this.desk = desk ?? new DealerDesk({ roster: [], settings: dealerSettings(settings) });
     this.desk.on('event', (e) => this._emit(e));
     this.desk.on('state', () => this._changed());

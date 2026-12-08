@@ -81,7 +81,9 @@ export function buildView(table, userId) {
   const dl = desk.current;
   const tipReason = mySeat === null ? 'Sit down to tip'
     : table.inLiveHand(userId) ? 'Tip between hands, or after you pack'
-      : desk.tipWait(userId) > 0 ? 'Wait a moment before tipping again' : null;
+      : table.unsaved.has(userId) ? 'Your last hand is still being saved — try again in a moment'
+        : desk.tipWait(userId) > 0 ? 'Wait a moment before tipping again'
+          : table.seats[mySeat].chips < TIP_AMOUNTS[0] ? 'Not enough chips' : null;
   return {
     phase: table.phase,
     dealer: { id: dl.id, name: dl.name, builtin: !!dl.builtin, level: desk.level, levels: dl.levels, versions: dl.versions },

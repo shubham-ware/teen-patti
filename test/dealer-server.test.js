@@ -250,3 +250,58 @@ test('an unexpected upload failure is a 500 that does not leak paths; image GETs
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('view: a seated player with under 10 chips sees why they cannot tip', async () => {
+  const { users, app } = await start();
+  const [a] = await users('Ana');
+  await call(a, 'sit', { seat: 0 });
+  await until(() => a.latest.me.tip.allowed);
+  app.table.addChips(a.me.id, -9995, { topUp: false });
+  await until(() => a.latest.me.tip.reason === 'Not enough chips');
+  assert.equal(a.latest.me.tip.allowed, false);
+});
+
+test('no tip while your last hand is unsaved: refused, nothing moves', async () => {
+  const { users, app } = await start();
+  const [a, b] = await users('Ana', 'Ben');
+  const real = app.db.applyHandResult;
+  app.db.applyHandResult = () => { throw new Error('disk full'); };
+  const err = console.error;
+  console.error = () => {};
+  try {
+    await seatAndDeal([a, b]);
+    const mover = [a, b][a.latest.turnSeat];
+    await call(mover, 'act', { type: 'pack', seq: mover.latest.seq });
+    await until(() => a.latest.paused === 'saveFailed' && a.latest.phase === 'waiting');
+  } finally {
+    console.error = err;
+  }
+  const winner = mover_other(a, b, a.latest);
+  const before = JSON.stringify([app.db.getUser(winner.me.id).chips, app.table.seats[winner.latest.me.seat].chips, ledgerTips(app)]);
+  await until(() => winner.latest.me.tip.reason === 'Your last hand is still being saved — try again in a moment');
+  const r = await call(winner, 'dealer:tip', { amount: 100 });
+  assert.deepEqual([r.ok, r.error], [false, 'Your last hand is still being saved — try again in a moment']);
+  assert.equal(JSON.stringify([app.db.getUser(winner.me.id).chips, app.table.seats[winner.latest.me.seat].chips, ledgerTips(app)]), before);
+  app.db.applyHandResult = real;
+  assert.equal((await call(a, 'admin:resume')).ok, true);
+  await until(() => winner.latest.me.tip.reason !== 'Your last hand is still being saved — try again in a moment');
+});
+function mover_other(a, b, st) { return [a, b][1 - st.turnSeat]; }
+
+test('delete the on-shift dealer mid-hand with no one else ready: hand finishes, Riya deals next', async () => {
+  const { users, app } = await start({ dealersDir: tmp() });
+  const [admin, b] = await users('Ana', 'Ben');
+  const [asha] = await addDealers(app, admin, ['Asha', 1]);
+  app.table.setPaused('restarting');
+  await call(admin, 'sit', { seat: 0 });
+  await call(b, 'sit', { seat: 1 });
+  app.table.setPaused(null);
+  await until(() => admin.latest.phase === 'playing');
+  assert.equal(admin.latest.dealer.name, 'Asha');
+  assert.equal((await call(admin, 'admin:dealer', { op: 'delete', id: asha })).ok, true);
+  assert.equal(admin.latest.dealer.name, 'Asha');
+  const first = admin.latest.turnSeat === 0 ? admin : b;
+  assert.equal((await call(first, 'act', { type: 'pack', seq: first.latest.seq })).ok, true);
+  await until(() => admin.latest.phase === 'playing' && admin.latest.handNumber === 2);
+  assert.deepEqual([admin.latest.dealer.id, admin.latest.dealer.name], ['riya', 'Riya']);
+});
