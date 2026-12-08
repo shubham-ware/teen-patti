@@ -8,6 +8,7 @@ import { register, login, hashPin, validatePin, publicUser } from './auth.js';
 import { Table } from './game/table.js';
 import { MODES } from './game/modes.js';
 import { buildView } from './game/view.js';
+import { DealerDesk, TIP_AMOUNTS } from './game/dealers.js';
 import { MAX_IMAGE_BYTES, sniffImage, createImageStore } from './dealer-images.js';
 import { createLockout, formatWait } from './lockout.js';
 
@@ -20,6 +21,7 @@ const MIME = {
 };
 const SETTING_RANGES = {
   boot: [1, 100000], chaalLimitX: [2, 4096], potLimitX: [4, 1000000], turnSeconds: [10, 120], startingChips: [0, 1000000000],
+  dealerShiftHands: [1, 100], dealerLevelTips: [10, 1000000],
 };
 export const REACTIONS = ['👍', '😂', '😱', '🔥'];
 const REACT_GAP_MS = 1000; // per user: at most one reaction a second
@@ -27,11 +29,17 @@ const REACT_GAP_MS = 1000; // per user: at most one reaction a second
 export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, host = '0.0.0.0', timing, dealersDir = 'data/dealers' } = {}) {
   const db = openDb(dbPath);
   const images = createImageStore(dealersDir);
-  const onDealersChanged = () => {}; // Task 4 wires this
-  const table = new Table({ settings: db.getSettings(), handNumber: db.maxHandId(), timing, modeId: db.getTableMode(), enabledModes: db.getEnabledModes() });
+  const settings0 = db.getSettings();
+  const desk = new DealerDesk({ roster: db.listDealers(), state: db.getDealerShift(), settings: settings0 });
+  desk.on('state', () => {
+    try { db.setDealerShift(desk.snapshot()); } catch (err) { console.error('could not save the dealer shift', err); }
+  });
+  const table = new Table({ desk, settings: settings0, handNumber: db.maxHandId(), timing, modeId: db.getTableMode(), enabledModes: db.getEnabledModes() });
   table.on('modeId', (id) => {
     try { db.setTableMode(id); } catch (err) { console.error('could not save the table mode', err); }
   });
+  /** The roster changed (or a dealer's pictures did): the desk re-reads it. A change waits for the next deal while a hand is on. */
+  const onDealersChanged = () => desk.setRoster(db.listDealers(), { handInPlay: table.handInPlay() });
   const lockout = createLockout(); // wrong PINs, per username
   const lastReaction = new Map(); // userId -> time of their last reaction
 
@@ -110,20 +118,21 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     const type = sniffImage(body);
     if (!type) return json(res, 400, { error: 'Upload a JPEG, PNG or WebP image' });
     if (level > dealer.levels) return json(res, 400, { error: `Upload level ${dealer.levels} first` });
+    let version;
     try {
       images.write(id, level, type, body);
-      let version;
       try {
         version = db.setDealerImage(id, level, type);
       } catch (e) {
         images.removeLevel(id, level); // a replaced file is already gone; the row still points at it
         throw e;
       }
-      onDealersChanged();
-      return json(res, 200, { ok: true, version });
     } catch (e) {
-      return json(res, 400, { error: e.message });
+      console.error('could not save a dealer image', e);
+      return json(res, 500, { error: 'Could not save the image' });
     }
+    try { onDealersChanged(); } catch (e) { console.error('could not refresh the dealers', e); }
+    return json(res, 200, { ok: true, version });
   }
 
   function serveDealerImage(req, res, match) {
@@ -133,7 +142,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     const img = Number.isSafeInteger(id) && Number.isSafeInteger(level) && db.listDealers().find((d) => d.id === id)?.images[level];
     const data = img && images.read(id, level, img.type);
     if (!data) { res.writeHead(404); return res.end('Not found'); }
-    res.writeHead(200, { 'content-type': `image/${img.type}`, 'cache-control': 'private, max-age=86400', 'content-length': data.length });
+    res.writeHead(200, { 'content-type': `image/${img.type}`, 'cache-control': 'private, max-age=86400', 'content-length': data.length, 'x-content-type-options': 'nosniff' });
     res.end(req.method === 'HEAD' ? undefined : data);
   }
 
@@ -185,6 +194,16 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
   const meFor = (id) => {
     const u = db.getUser(id);
     return u && { ...publicUser(u), chips: liveChips(u) };
+  };
+  const dealersPayload = () => {
+    const next = desk.nextDealer;
+    return {
+      dealers: db.listDealers(),
+      shift: {
+        currentId: desk.current.id, currentName: desk.current.name, handsThisShift: desk.handsThisShift,
+        shiftHands: db.getSettings().dealerShiftHands, nextId: next.id, nextName: next.name,
+      },
+    };
   };
   const leaderboard = () => db.leaderboard().map((r) => ({ ...r, online: online.has(r.id) }));
   function broadcastLeaderboard() { io.emit('leaderboard', leaderboard()); }
@@ -338,6 +357,59 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       io.to(`user:${userId}`).emit('toast', { text: `+${n.toLocaleString()} chips from the admin` });
       broadcastLeaderboard();
       broadcastState();
+    });
+    on('admin:dealers', () => {
+      requireAdmin(socket);
+      return dealersPayload();
+    });
+    on('admin:dealer', ({ op, id: did, name, dir }) => {
+      requireAdmin(socket);
+      const dealerId = () => {
+        const d = Number.isSafeInteger(did) && db.listDealers().find((x) => x.id === did);
+        if (!d) throw new Error('No such dealer');
+        return d;
+      };
+      const nameOk = () => {
+        if (typeof name !== 'string') throw new Error('Dealer name must be 1–20 characters');
+        return name;
+      };
+      switch (op) {
+        case 'create': db.createDealer(nameOk()); break;
+        case 'rename': dealerId(); db.renameDealer(did, nameOk()); break;
+        case 'move':
+          if (dir !== -1 && dir !== 1) throw new Error('Direction must be -1 or 1');
+          dealerId();
+          db.moveDealer(did, dir);
+          break;
+        case 'deleteLevel': {
+          const d = dealerId();
+          if (d.levels > 0) {
+            images.removeLevel(did, d.levels - 1); // the file first: a failure here leaves the row, and a retry works
+            db.deleteLastDealerLevel(did);
+          }
+          break;
+        }
+        case 'delete': dealerId(); images.removeDealer(did); db.deleteDealer(did); break;
+        case 'pickNext': dealerId(); desk.pickNext(did); return dealersPayload();
+        case 'changeNow': desk.changeNow({ handInPlay: table.handInPlay() }); return dealersPayload();
+        default: throw new Error('Unknown dealer action');
+      }
+      onDealersChanged();
+      return dealersPayload();
+    });
+    on('dealer:tip', ({ amount }) => {
+      const idx = table.seatOf(id);
+      if (idx === null) throw new Error('Sit down to tip');
+      if (table.inLiveHand(id)) throw new Error('Tip between hands, or after you pack');
+      if (!TIP_AMOUNTS.includes(amount)) throw new Error('Pick 10, 50 or 100');
+      if (desk.tipWait(id) > 0) throw new Error('Wait a moment before tipping again');
+      if (amount > table.seats[idx].chips) throw new Error('Not enough chips');
+      const u = db.getUser(id);
+      db.addChips(id, -amount, 'tip');
+      table.addChips(id, -amount, { topUp: false });
+      desk.tip({ userId: id, name: u.username, amount });
+      io.to(`user:${id}`).emit('me', meFor(id));
+      broadcastLeaderboard();
     });
     on('admin:kick', ({ userId }) => {
       requireAdmin(socket);

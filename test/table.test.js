@@ -214,6 +214,15 @@ test('admin chips added mid-hand raise the balance, not the pot; deltas still su
   assert.equal(table.seats[1].chips, 10490);
 });
 
+test('a tip-style negative addChips is not a top-up', () => {
+  const { table } = setup(2);
+  table.addChips('u1', -50, { topUp: false });
+  assert.equal(table.seats[1].chips, 10000 - 10 - 50);
+  assert.equal(table.seats[1].session.topUps, 0);
+  table.addChips('u1', 500);
+  assert.equal(table.seats[1].session.topUps, 500);
+});
+
 test('a player who cannot afford the chaal can only pack', () => {
   const { table, act } = setup(3, { chips: [1000, 15, 1000] });
   assert.equal(table.actionsFor('u1').chaal, null);

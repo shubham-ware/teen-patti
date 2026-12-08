@@ -1,5 +1,6 @@
 import { MAX_SEATS } from './table.js';
 import { modeById, MODES } from './modes.js';
+import { TIP_AMOUNTS } from './dealers.js';
 
 const remaining = (at, now) => (at ? Math.max(0, at - now) : null);
 
@@ -76,8 +77,15 @@ export function buildView(table, userId) {
     canVote: userId != null && v.eligible.includes(userId) && !v.yes.has(userId) && !v.no.has(userId),
     mine: v.yes.has(userId) ? 'yes' : v.no.has(userId) ? 'no' : null,
   };
+  const desk = table.desk;
+  const dl = desk.current;
+  const tipReason = mySeat === null ? 'Sit down to tip'
+    : table.inLiveHand(userId) ? 'Tip between hands, or after you pack'
+      : desk.tipWait(userId) > 0 ? 'Wait a moment before tipping again' : null;
   return {
     phase: table.phase,
+    dealer: { id: dl.id, name: dl.name, builtin: !!dl.builtin, level: desk.level, levels: dl.levels, versions: dl.versions },
+    dealerShift: { hand: desk.handsThisShift, of: table.settings.dealerShiftHands ?? null },
     mode: modeInfo(handModeId),
     joker: ctx.joker,
     wildRanks: handMode.wildRanks(ctx),
@@ -96,7 +104,6 @@ export function buildView(table, userId) {
     stake: h?.stake ?? table.settings.boot,
     stakeCap: h?.stakeCap ?? null,
     potLimit: h?.potLimit ?? null,
-    dealer: h?.dealer ?? null,
     turnSeat: table.phase === 'playing' ? h.turn : null,
     turnEndsIn: table.phase === 'playing' ? remaining(h.turnEndsAt, now) : null,
     turnMs: h?.turnMs ?? table.settings.turnSeconds * 1000,
@@ -113,6 +120,7 @@ export function buildView(table, userId) {
     lastResult: inResult ? table.lastResult : null,
     me: {
       userId,
+      tip: { amounts: TIP_AMOUNTS, allowed: tipReason === null, reason: tipReason, waitMs: userId == null ? 0 : desk.tipWait(userId) },
       vote: myVote,
       modeRequest,
       seat: mySeat,
