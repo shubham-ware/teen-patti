@@ -1,12 +1,14 @@
 import { EventEmitter } from 'node:events';
 import { createDeck, shuffle } from './deck.js';
-import { modeById } from './modes.js';
+import { MODES, modeById } from './modes.js';
 
 export const MAX_SEATS = 10;
 export const COUNTDOWN_MS = 5000;
 export const RESULT_MS = 6000;
 export const SIDESHOW_MS = 15000;
 export const FRIENDLY_MS = 15000;
+export const VOTE_MS = 10000;
+export const VOTE_COOLDOWN_MS = 120000;
 const MISSES_TO_SIT_OUT = 2;
 
 export const realClock = {
@@ -23,10 +25,14 @@ const fail = (msg) => { throw new GameError(msg); };
  * Emits 'event' (animation cues), 'change' (state changed), 'handEnd' (persist deltas).
  */
 export class Table extends EventEmitter {
-  constructor({ settings, clock = realClock, deckFn = () => shuffle(createDeck()), handNumber = 0, timing = {}, modeId = 'classic' }) {
+  constructor({ settings, clock = realClock, deckFn = () => shuffle(createDeck()), handNumber = 0, timing = {}, modeId = 'classic', enabledModes = MODES.map((m) => m.id) }) {
     super();
+    this.enabledModes = [...new Set([...enabledModes, 'classic'])];
+    this.vote = null; // live vote to change the mode, see proposeMode
+    this.voteTimer = null;
+    this.voteCooldowns = new Map(); // userId -> when they may ask again
     this.modeId = modeId; // mode for the next deal; a hand in play keeps its own
-    this.timing = { countdown: COUNTDOWN_MS, result: RESULT_MS, sideshow: SIDESHOW_MS, friendly: FRIENDLY_MS, ...timing };
+    this.timing = { countdown: COUNTDOWN_MS, result: RESULT_MS, sideshow: SIDESHOW_MS, friendly: FRIENDLY_MS, vote: VOTE_MS, ...timing };
     this.settings = { ...settings };
     this.clock = clock;
     this.deckFn = deckFn;
@@ -72,6 +78,7 @@ export class Table extends EventEmitter {
   stand(userId) {
     const idx = this.seatOf(userId);
     if (idx === null) return;
+    this._voterStands(userId);
     const p = this.hand?.players[idx];
     if (this.phase === 'playing' && p) {
       this.seats[idx].leaving = true;
@@ -120,6 +127,85 @@ export class Table extends EventEmitter {
   updateSettings(settings) {
     this.settings = { ...this.settings, ...settings };
     this._maybeCountdown();
+    this._changed();
+  }
+
+  // ---------- mode vote ----------
+
+  setEnabledModes(ids) {
+    this.enabledModes = [...new Set([...ids, 'classic'])].filter((id) => MODES.some((m) => m.id === id));
+    if (this.vote && !this.enabledModes.includes(this.vote.modeId)) this._endVote('cancelled');
+    if (!this.enabledModes.includes(this.modeId)) {
+      this.modeId = 'classic';
+      this._emit({ type: 'modeChanged', modeId: 'classic', reason: 'disabled' });
+      this.emit('modeId', 'classic');
+    }
+    this._changed();
+  }
+
+  cooldownLeft(userId) {
+    return Math.max(0, (this.voteCooldowns.get(userId) ?? 0) - this.clock.now());
+  }
+
+  proposeMode(userId, modeId) {
+    const idx = this.seatOf(userId);
+    if (idx === null || this.seats[idx].sittingOut) fail('Sit in to ask for a mode change');
+    if (!this.enabledModes.includes(modeId)) fail('That mode is not available');
+    if (modeId === this.modeId) fail('That mode is already next');
+    if (this.vote) fail('A vote is already running');
+    const wait = this.cooldownLeft(userId);
+    if (wait > 0) fail(`Wait ${Math.ceil(wait / 1000)} seconds before asking again`);
+    const eligible = this.seats.filter((s) => s && !s.sittingOut && !s.leaving).map((s) => s.userId);
+    this.vote = {
+      by: userId, byName: this.seats[idx].name, modeId, eligible,
+      yes: new Set([userId]), no: new Set(), endsAt: this.clock.now() + this.timing.vote,
+    };
+    this.voteTimer = this.clock.setTimeout(() => this._resolveVote(true), this.timing.vote);
+    this._emit({ type: 'modeVote', byName: this.vote.byName, modeId, modeName: modeById(modeId).name });
+    this._resolveVote(false);
+    this._changed();
+  }
+
+  voteMode(userId, yes) {
+    const v = this.vote;
+    if (!v) fail('No vote is running');
+    if (!v.eligible.includes(userId)) fail('You cannot vote on this one');
+    if (v.yes.has(userId) || v.no.has(userId)) fail('You already voted');
+    (yes ? v.yes : v.no).add(userId);
+    this._resolveVote(false);
+    this._changed();
+  }
+
+  /** An eligible voter who stands counts as no; the requester standing cancels the vote. */
+  _voterStands(userId) {
+    const v = this.vote;
+    if (!v) return;
+    if (v.by === userId) { this._endVote('cancelled'); return; }
+    if (!v.eligible.includes(userId)) return;
+    v.yes.delete(userId);
+    v.no.add(userId);
+    this._resolveVote(false);
+  }
+
+  _resolveVote(timeUp) {
+    const v = this.vote;
+    if (!v) return;
+    if (v.yes.size > v.eligible.length / 2) this._endVote('passed');
+    else if (timeUp || v.no.size >= v.eligible.length / 2) this._endVote('failed');
+  }
+
+  _endVote(outcome) {
+    const v = this.vote;
+    this.clock.clearTimeout(this.voteTimer);
+    this.voteTimer = null;
+    this.vote = null;
+    if (outcome === 'passed') {
+      this.modeId = v.modeId;
+      this.emit('modeId', v.modeId);
+    } else if (outcome === 'failed') {
+      this.voteCooldowns.set(v.by, this.clock.now() + VOTE_COOLDOWN_MS);
+    }
+    this._emit({ type: 'modeVoteResult', outcome, modeId: v.modeId, modeName: modeById(v.modeId).name, yes: v.yes.size, no: v.no.size });
     this._changed();
   }
 
@@ -717,6 +803,7 @@ export class Table extends EventEmitter {
   destroy() {
     if (this.timer) this.clock.clearTimeout(this.timer);
     this._clearTurnTimer();
+    if (this.voteTimer) this.clock.clearTimeout(this.voteTimer);
     if (this.hand?.sideshowTimer) this.clock.clearTimeout(this.hand.sideshowTimer);
     if (this.hand) this._clearFriendly(this.hand);
     this.removeAllListeners();
