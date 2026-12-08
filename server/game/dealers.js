@@ -27,6 +27,7 @@ export class DealerDesk extends EventEmitter {
     this._changePending = false;
     this._handsThisShift = 0;
     this._shiftTips = 0;
+    this._levelFloor = 0;
     this._current = null;
 
     if (state) {
@@ -34,6 +35,7 @@ export class DealerDesk extends EventEmitter {
       this._current = found || RIYA;
       this._handsThisShift = state.handsThisShift || 0;
       this._shiftTips = state.shiftTips || 0;
+      this._levelFloor = state.levelFloor || 0;
       this._changePending = !!state.changePending || !found || this._needsChange();
       if (state.nextId != null && state.nextId !== RIYA.id && this._rosterReady(state.nextId)
         && state.nextId !== this.nextDealer.id) this._override = state.nextId;
@@ -49,8 +51,9 @@ export class DealerDesk extends EventEmitter {
 
   get level() {
     if (this._current.id === RIYA.id) return 0;
-    const per = Math.max(1, this._settings.dealerLevelTips);
-    return Math.max(0, Math.min(Math.floor(this._shiftTips / per), this._current.levels - 1));
+    // high-water mark: raising dealerLevelTips mid-shift never lowers the level
+    const raw = Math.max(this._levelFloor, this._rawLevel());
+    return Math.max(0, Math.min(raw, this._current.levels - 1));
   }
 
   get nextDealer() {
@@ -68,6 +71,8 @@ export class DealerDesk extends EventEmitter {
     return this._roster.find(ready) || RIYA;
   }
 
+  _rawLevel() { return Math.floor(this._shiftTips / Math.max(1, this._settings.dealerLevelTips)); }
+
   snapshot() {
     return {
       currentId: this._current.id,
@@ -75,6 +80,7 @@ export class DealerDesk extends EventEmitter {
       shiftTips: this._shiftTips,
       nextId: this.nextDealer.id,
       changePending: this._changePending,
+      levelFloor: this._levelFloor,
     };
   }
 
@@ -98,6 +104,7 @@ export class DealerDesk extends EventEmitter {
       this._order = old.filter((id) => id === cur.id || ids.has(id));
       for (const d of this._roster) if (!this._order.includes(d.id)) this._order.push(d.id);
     }
+    if (this._override != null && !this._rosterReady(this._override)) this._override = null;
     if (this._needsChange()) this._changePending = true;
     if (this._changePending && !handInPlay) this._change();
     this._commit();
@@ -105,6 +112,7 @@ export class DealerDesk extends EventEmitter {
 
   updateSettings(settings) {
     this._settings = { ...this._settings, ...settings };
+    this._levelFloor = Math.max(this._levelFloor, this._rawLevel());
     this._commit();
   }
 
@@ -132,6 +140,7 @@ export class DealerDesk extends EventEmitter {
     const before = this.level;
     this._lastTip.set(userId, this._now());
     this._shiftTips += amount;
+    this._levelFloor = Math.max(this._levelFloor, this._rawLevel());
     const line = THANKS[Math.min(THANKS.length - 1, Math.floor(this._random() * THANKS.length))];
     this.emit('event', { type: 'tip', name, dealerName: this._current.name, amount, text: line(name) });
     if (this.level > before) this.emit('event', { type: 'dealerLevel', dealerName: this._current.name, level: this.level });
@@ -153,6 +162,7 @@ export class DealerDesk extends EventEmitter {
     this._order = this._roster.map((d) => d.id);
     this._handsThisShift = 0;
     this._shiftTips = 0;
+    this._levelFloor = 0;
     this._override = null;
     this._changePending = false;
     this.emit('event', { type: 'dealerShift', dealerName: next.name, sameDealer: same });

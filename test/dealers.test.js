@@ -169,7 +169,7 @@ test('snapshot round-trips into a new desk', () => {
   desk.tip({ userId: 'u', name: 'U', amount: 50 });
   desk.pickNext(2);
   const snap = desk.snapshot();
-  assert.deepEqual(snap, { currentId: 1, handsThisShift: 2, shiftTips: 50, nextId: 2, changePending: false });
+  assert.deepEqual(snap, { currentId: 1, handsThisShift: 2, shiftTips: 50, nextId: 2, changePending: false, levelFloor: 0 });
   const copy = new DealerDesk({ roster: [A, B, C], state: snap, settings });
   assert.equal(copy.current.id, 1);
   assert.equal(copy.handsThisShift, 2);
@@ -203,4 +203,59 @@ test('state event fires after changes', () => {
   desk.updateSettings({ dealerShiftHands: 5, dealerLevelTips: 10 });
   assert.equal(n, 3);
   assert.equal(desk.level, 1);
+});
+
+test('level never drops within a shift when dealerLevelTips is raised', () => {
+  const { desk, events } = make([A, B]);
+  desk.updateSettings({ dealerLevelTips: 10 });
+  desk.tip({ userId: 'u', name: 'U', amount: 10 });
+  assert.equal(desk.level, 1);
+  desk.updateSettings({ dealerLevelTips: 100 });
+  assert.equal(desk.level, 1);
+  assert.equal(events.filter((e) => e.type === 'dealerLevel').length, 1);
+  deals(desk, 4); // shift change resets
+  assert.equal(desk.level, 0);
+  assert.equal(desk.snapshot().levelFloor, 0);
+});
+
+test('levelFloor survives a snapshot round-trip', () => {
+  const { desk } = make([A, B]);
+  desk.updateSettings({ dealerLevelTips: 10 });
+  desk.tip({ userId: 'u', name: 'U', amount: 10 });
+  desk.updateSettings({ dealerLevelTips: 100 });
+  const snap = desk.snapshot();
+  assert.equal(snap.levelFloor, 1);
+  const copy = new DealerDesk({ roster: [A, B], state: snap, settings });
+  assert.equal(copy.level, 1);
+  assert.deepEqual(copy.snapshot(), snap);
+});
+
+test('roster shrink still clamps a held level floor', () => {
+  const { desk } = make([A]);
+  desk.updateSettings({ dealerLevelTips: 10 });
+  desk.tip({ userId: 'u', name: 'U', amount: 50 });
+  assert.equal(desk.level, 2);
+  desk.updateSettings({ dealerLevelTips: 1000 });
+  desk.setRoster([{ ...A, levels: 2, versions: [0, 1] }], { handInPlay: true });
+  assert.equal(desk.level, 1);
+});
+
+test('a stale pickNext override is cleared when its dealer is removed', () => {
+  const { desk } = make([A, B]);
+  desk.pickNext(2);
+  desk.setRoster([A], { handInPlay: true });
+  desk.setRoster([A, B], { handInPlay: true });
+  assert.equal(desk.snapshot().nextId, 2); // natural next, not an override
+  desk.beforeDeal();
+  desk.setRoster([A, { ...B, id: 5, name: 'D' }, B], { handInPlay: true });
+  assert.equal(desk.nextDealer.id, 5); // natural order, no leftover pick of B
+});
+
+test('lowering then raising dealerLevelTips does not drop the level', () => {
+  const { desk } = make([A]);
+  desk.tip({ userId: 'u', name: 'U', amount: 100 });
+  desk.updateSettings({ dealerLevelTips: 50 });
+  assert.equal(desk.level, 2);
+  desk.updateSettings({ dealerLevelTips: 100 });
+  assert.equal(desk.level, 2);
 });
