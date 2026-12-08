@@ -8,6 +8,7 @@ import { register, login, hashPin, validatePin, publicUser } from './auth.js';
 import { Table } from './game/table.js';
 import { MODES } from './game/modes.js';
 import { buildView } from './game/view.js';
+import { MAX_IMAGE_BYTES, sniffImage, createImageStore } from './dealer-images.js';
 import { createLockout, formatWait } from './lockout.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
@@ -23,8 +24,10 @@ const SETTING_RANGES = {
 export const REACTIONS = ['👍', '😂', '😱', '🔥'];
 const REACT_GAP_MS = 1000; // per user: at most one reaction a second
 
-export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, host = '0.0.0.0', timing } = {}) {
+export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, host = '0.0.0.0', timing, dealersDir = 'data/dealers' } = {}) {
   const db = openDb(dbPath);
+  const images = createImageStore(dealersDir);
+  const onDealersChanged = () => {}; // Task 4 wires this
   const table = new Table({ settings: db.getSettings(), handNumber: db.maxHandId(), timing, modeId: db.getTableMode(), enabledModes: db.getEnabledModes() });
   table.on('modeId', (id) => {
     try { db.setTableMode(id); } catch (err) { console.error('could not save the table mode', err); }
@@ -72,6 +75,68 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     }
   }
 
+  const bearer = (req) => {
+    const m = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '');
+    return m ? db.getSessionUser(m[1]) : null;
+  };
+
+  /** Collect at most MAX_IMAGE_BYTES. Past that, keep draining (so the client still gets a reply) but keep nothing. */
+  const readImage = (req) => new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let over = false;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > MAX_IMAGE_BYTES) { over = true; chunks.length = 0; } else if (!over) chunks.push(c);
+    });
+    req.on('end', () => resolve(over ? null : Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+
+  async function uploadDealerImage(req, res, match) {
+    const user = bearer(req);
+    if (!user) return json(res, 401, { error: 'Sign in first' });
+    if (!user.isAdmin) return json(res, 403, { error: 'Admins only' });
+    const id = Number(match[1]);
+    const level = Number(match[2]);
+    if (!Number.isSafeInteger(id) || !Number.isSafeInteger(level)) return json(res, 404, { error: 'No such dealer' });
+    const dealer = db.listDealers().find((d) => d.id === id);
+    if (!dealer) return json(res, 404, { error: 'No such dealer' });
+    const tooBig = () => json(res, 413, { error: 'Images must be 2 MB or less' });
+    if (Number(req.headers['content-length']) > MAX_IMAGE_BYTES) { req.resume(); return tooBig(); }
+    let body;
+    try { body = await readImage(req); } catch { return json(res, 400, { error: 'Upload failed' }); }
+    if (!body) return tooBig();
+    const type = sniffImage(body);
+    if (!type) return json(res, 400, { error: 'Upload a JPEG, PNG or WebP image' });
+    if (level > dealer.levels) return json(res, 400, { error: `Upload level ${dealer.levels} first` });
+    try {
+      images.write(id, level, type, body);
+      let version;
+      try {
+        version = db.setDealerImage(id, level, type);
+      } catch (e) {
+        images.removeLevel(id, level); // a replaced file is already gone; the row still points at it
+        throw e;
+      }
+      onDealersChanged();
+      return json(res, 200, { ok: true, version });
+    } catch (e) {
+      return json(res, 400, { error: e.message });
+    }
+  }
+
+  function serveDealerImage(req, res, match) {
+    if (!bearer(req)) return json(res, 401, { error: 'Sign in first' });
+    const id = Number(match[1]);
+    const level = Number(match[2]);
+    const img = Number.isSafeInteger(id) && Number.isSafeInteger(level) && db.listDealers().find((d) => d.id === id)?.images[level];
+    const data = img && images.read(id, level, img.type);
+    if (!data) { res.writeHead(404); return res.end('Not found'); }
+    res.writeHead(200, { 'content-type': `image/${img.type}`, 'cache-control': 'private, max-age=86400', 'content-length': data.length });
+    res.end(req.method === 'HEAD' ? undefined : data);
+  }
+
   async function serveStatic(req, res, path) {
     let rel;
     try { rel = decodeURIComponent(path); } catch { rel = '/'; }
@@ -96,6 +161,14 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       return res.end(draining ? 'draining' : 'ok');
     }
     if (req.method === 'POST' && ['/api/register', '/api/login', '/api/logout'].includes(path)) return api(req, res, path);
+    const up = req.method === 'POST' && /^\/api\/admin\/dealers\/(\d+)\/levels\/(\d+)$/.exec(path);
+    if (up) return uploadDealerImage(req, res, up);
+    if (path.startsWith('/dealer-img/')) {
+      const img = (req.method === 'GET' || req.method === 'HEAD') && /^\/dealer-img\/(\d+)\/(\d+)$/.exec(path);
+      if (img) return serveDealerImage(req, res, img);
+      res.writeHead(req.method === 'GET' || req.method === 'HEAD' ? 404 : 405);
+      return res.end();
+    }
     if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, path);
     res.writeHead(405);
     res.end();
