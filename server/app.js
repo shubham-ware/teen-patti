@@ -7,6 +7,7 @@ import { openDb } from './db.js';
 import { register, login, hashPin, validatePin, publicUser } from './auth.js';
 import { Table } from './game/table.js';
 import { buildView } from './game/view.js';
+import { createLockout, formatWait } from './lockout.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 // Server modules that the browser also uses (no Node APIs inside).
@@ -18,15 +19,13 @@ const MIME = {
 const SETTING_RANGES = {
   boot: [1, 100000], chaalLimitX: [2, 4096], potLimitX: [4, 1000000], turnSeconds: [10, 120], startingChips: [0, 1000000000],
 };
-const MAX_FAILS = 5;
 export const REACTIONS = ['👍', '😂', '😱', '🔥'];
 const REACT_GAP_MS = 1000; // per user: at most one reaction a second
-const LOCKOUT_MS = 30000;
 
 export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, host = '0.0.0.0', timing } = {}) {
   const db = openDb(dbPath);
   const table = new Table({ settings: db.getSettings(), handNumber: db.maxHandId(), timing });
-  const fails = new Map(); // ip -> {count, until}
+  const lockout = createLockout(); // wrong PINs, per username
   const lastReaction = new Map(); // userId -> time of their last reaction
 
   // ---------- HTTP ----------
@@ -45,24 +44,23 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
   });
 
   async function api(req, res, path) {
-    const ip = req.socket.remoteAddress;
     let body;
     try { body = await readBody(req); } catch (e) { return json(res, 400, { error: e.message }); }
     if (path === '/api/logout') {
       if (typeof body.token === 'string') db.deleteSession(body.token);
       return json(res, 200, { ok: true });
     }
-    const f = fails.get(ip);
-    if (f && f.until > Date.now()) return json(res, 429, { error: 'Too many attempts — wait 30 seconds' });
+    const isLogin = path === '/api/login';
+    const wait = isLogin ? lockout.waitMs(body.username) : 0;
+    if (wait > 0) return json(res, 429, { error: `Too many attempts — wait ${formatWait(wait)}` });
     try {
-      const out = path === '/api/register' ? register(db, body.username, body.pin) : login(db, body.username, body.pin);
-      fails.delete(ip);
+      const out = isLogin ? login(db, body.username, body.pin) : register(db, body.username, body.pin);
+      if (isLogin) lockout.succeed(body.username);
       broadcastLeaderboard();
       return json(res, 200, out);
     } catch (e) {
-      if (path === '/api/login') {
-        const n = (f?.count ?? 0) + 1;
-        fails.set(ip, { count: n >= MAX_FAILS ? 0 : n, until: n >= MAX_FAILS ? Date.now() + LOCKOUT_MS : 0 });
+      if (isLogin) {
+        lockout.fail(body.username);
         return json(res, 401, { error: e.message });
       }
       return json(res, 400, { error: e.message });
