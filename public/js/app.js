@@ -3,6 +3,7 @@ import { cardEl, fmt } from './cards.js';
 import { createTableView } from './table-view.js';
 import { createAdmin } from './admin.js';
 import { logLine } from './log-line.js';
+import { nextModeId } from './mode-text.js';
 import { createStats } from './stats.js';
 import { toast } from './fx.js';
 import { sfx, unlock, isMuted, setMuted } from './sound.js';
@@ -259,7 +260,7 @@ setInterval(paintModeItem, 500);
 function openModeList() {
   const box = $('mode-list');
   box.innerHTML = '';
-  const nextId = (view.nextMode ?? view.mode)?.id;
+  const nextId = nextModeId(view);
   for (const m of view.modes.filter((x) => x.enabled && x.id !== nextId)) {
     const b = document.createElement('button');
     b.className = 'mode-opt';

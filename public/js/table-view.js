@@ -2,6 +2,7 @@ import { cardEl, setCard, chipEl, fmt } from './cards.js';
 import { flyCardBack, flyChips, confetti, banner, speed, toast, floatEmoji } from './fx.js';
 import { sfx } from './sound.js';
 import { actionKey } from './action-key.js';
+import { badgeLines } from './mode-text.js';
 
 const SEATS = 10;
 const $ = (id) => document.getElementById(id);
@@ -368,10 +369,11 @@ export function createTableView({ send, getMe = () => null }) {
     const badge = $('mode-badge');
     badge.hidden = !v.mode;
     if (v.mode) {
-      $('mode-text').textContent = `${v.mode.name} · ${lowerFirst(v.mode.blurb)}`;
+      const lines = badgeLines(v);
+      $('mode-text').textContent = lines.text;
       const next = $('mode-next');
-      next.hidden = !v.nextMode;
-      next.textContent = v.nextMode ? `Next hand: ${v.nextMode.name}` : '';
+      next.hidden = !lines.next;
+      next.textContent = lines.next ?? '';
     }
     $('joker-card').hidden = !v.joker;
     setCard(jokerCard, v.joker ?? null, false, !!v.joker);
