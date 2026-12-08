@@ -678,7 +678,7 @@ export function createTableView({ send, getMe = () => null, images = null, showL
     const d = v.dealer;
     if (!d) return;
     tagEl.textContent = d.name;
-    lvEl.hidden = !(d.levels > 1);
+    lvEl.hidden = !(d.levels > 1 && d.level >= 1);
     lvEl.textContent = `Lv ${d.level}`;
     // a dealer with no uploaded images (or a missing one) shows Riya's photo
     const level = Math.min(shownLevel(v, showLevels()), d.levels - 1);

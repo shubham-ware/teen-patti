@@ -14,7 +14,7 @@ export function imageKey(dealer, level) {
  * Dealer images behind the sign-in: fetched with the Bearer token and turned into object URLs.
  * url() never rejects: a failed fetch (e.g. a dealer deleted mid-hand) gives Riya's public photo.
  */
-export function createDealerImages({ getToken, fetchFn = (...a) => fetch(...a), urls = URL }) {
+export function createDealerImages({ getToken, fetchFn = (...a) => fetch(...a), urls = { create: (b) => URL.createObjectURL(b), revoke: (u) => URL.revokeObjectURL(u) } }) {
   const cache = new Map(); // `${id}/${level}` -> { key, promise, objectUrl }
   return {
     async url(dealer, level) {

@@ -51,3 +51,11 @@ test('a failed fetch falls back to Riya without throwing and is not cached', asy
   ok = true;
   assert.equal(await imgs.url(meera, 0), 'blob:x');
 });
+
+test('default urls use the real URL.createObjectURL (a blob: URL, not the Riya fallback)', async () => {
+  const fetchFn = async () => new Response(new Uint8Array([137, 80, 78, 71]), { headers: { 'content-type': 'image/png' } });
+  const imgs = createDealerImages({ getToken: () => 't', fetchFn });
+  const u = await imgs.url(meera, 0);
+  assert.match(u, /^blob:/);
+  URL.revokeObjectURL(u);
+});
