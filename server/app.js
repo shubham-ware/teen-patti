@@ -6,6 +6,7 @@ import { Server } from 'socket.io';
 import { openDb } from './db.js';
 import { register, login, hashPin, validatePin, publicUser } from './auth.js';
 import { Table } from './game/table.js';
+import { MODES } from './game/modes.js';
 import { buildView } from './game/view.js';
 import { createLockout, formatWait } from './lockout.js';
 
@@ -24,7 +25,8 @@ const REACT_GAP_MS = 1000; // per user: at most one reaction a second
 
 export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, host = '0.0.0.0', timing } = {}) {
   const db = openDb(dbPath);
-  const table = new Table({ settings: db.getSettings(), handNumber: db.maxHandId(), timing });
+  const table = new Table({ settings: db.getSettings(), handNumber: db.maxHandId(), timing, modeId: db.getTableMode(), enabledModes: db.getEnabledModes() });
+  table.on('modeId', (id) => db.setTableMode(id));
   const lockout = createLockout(); // wrong PINs, per username
   const lastReaction = new Map(); // userId -> time of their last reaction
 
@@ -227,6 +229,9 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       io.emit('event', { type: 'reaction', seat, emoji });
     });
 
+    on('mode:propose', ({ modeId }) => table.proposeMode(id, modeId));
+    on('mode:vote', ({ yes }) => table.voteMode(id, !!yes));
+
     on('admin:users', () => {
       requireAdmin(socket);
       return {
@@ -236,6 +241,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
         })),
         settings: db.getSettings(),
         paused: table.paused,
+        modes: MODES.map((m) => ({ id: m.id, name: m.name, enabled: table.enabledModes.includes(m.id) })),
       };
     });
     on('admin:resume', () => {
@@ -282,6 +288,16 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       const settings = db.setSettings(clean);
       table.updateSettings(settings);
       return { settings };
+    });
+    on('admin:modes', ({ enabled }) => {
+      requireAdmin(socket);
+      if (!Array.isArray(enabled) || !enabled.every((m) => typeof m === 'string')) throw new Error('Modes must be a list of mode ids');
+      const known = MODES.map((m) => m.id);
+      if (!enabled.every((m) => known.includes(m))) throw new Error('Unknown mode');
+      const ids = known.filter((m) => m === 'classic' || enabled.includes(m));
+      db.setEnabledModes(ids);
+      table.setEnabledModes(ids); // a fallback to Classic is persisted by the 'modeId' listener
+      return { enabled: ids };
     });
     on('admin:setAdmin', ({ userId, value }) => {
       requireAdmin(socket);
