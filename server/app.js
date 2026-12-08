@@ -189,6 +189,10 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     });
 
     on('sit', ({ seat }) => {
+      // Their saved balance doesn't include the unsaved hand yet: seating them now would make it diverge.
+      if (pendingSave && (id in pendingSave.deltas || id in (pendingSave.sideDeltas ?? {}))) {
+        throw new Error('The table is paused — you can sit down once the admin resumes it');
+      }
       const u = db.getUser(id);
       table.sit(id, u.username, u.chips, seat ?? undefined);
     });

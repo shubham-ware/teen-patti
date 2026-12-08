@@ -47,3 +47,27 @@ test('a non-admin cannot resume', async () => {
   const b = await sock((await register('Riya')).token);
   assert.equal((await call(b, 'admin:resume')).ok, false);
 });
+
+test('while a failed save is pending, its players cannot sit back down at a stale balance', async () => {
+  const { app, register, sock } = await start();
+  const ra = await register('Boss');
+  const rb = await register('Riya');
+  const a = await sock(ra.token);
+  const b = await sock(rb.token);
+  const real = app.db.applyHandResult;
+  let failing = true;
+  app.db.applyHandResult = (r) => { if (failing) throw new Error('disk full'); return real(r); };
+  await seatAndDeal([a, b]);
+  const loser = [a, b][a.latest.turnSeat];
+  const loserId = loser === a ? ra.user.id : rb.user.id;
+  await call(loser, 'act', { type: 'pack', seq: loser.latest.seq });
+  await until(() => a.latest.paused === 'saveFailed' && a.latest.phase === 'waiting');
+  assert.equal((await call(loser, 'stand')).ok, true);
+  const refused = await call(loser, 'sit', { seat: 5 });
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /paused/i);
+  failing = false;
+  assert.equal((await call(a, 'admin:resume')).ok, true);
+  assert.equal((await call(loser, 'sit', { seat: 5 })).ok, true);
+  assert.equal(app.table.seats[5].chips, app.db.getUser(loserId).chips);
+});
