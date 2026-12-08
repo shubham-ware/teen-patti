@@ -83,8 +83,13 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     }
   }
 
+  let draining = false; // set once a restart is on its way: health check turns 503
   const server = http.createServer((req, res) => {
     const path = new URL(req.url, 'http://x').pathname;
+    if (path === '/healthz') {
+      res.writeHead(draining ? 503 : 200, { 'content-type': 'text/plain' });
+      return res.end(draining ? 'draining' : 'ok');
+    }
     if (req.method === 'POST' && ['/api/register', '/api/login', '/api/logout'].includes(path)) return api(req, res, path);
     if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, path);
     res.writeHead(405);
@@ -299,6 +304,28 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
   return {
     server, io, db, table,
     port: server.address().port,
+    /**
+     * Before a restart: deal no new hand and let the one in play finish, for up to maxMs.
+     * Resolves {cancelled} — true when a hand was still in play (it is voided: chips are only saved at hand end).
+     */
+    drain({ maxMs }) {
+      draining = true;
+      table.setPaused('restarting');
+      io.emit('toast', { text: 'Server restarting after this hand' });
+      return new Promise((resolve) => {
+        const finish = (cancelled) => {
+          table.off('change', check);
+          clearTimeout(timer);
+          if (cancelled) io.emit('toast', { text: 'Server restarting — the hand in progress is cancelled, chips are back to where they were' });
+          if (pendingSave) console.error('[teen-patti] UNSAVED HAND', JSON.stringify(pendingSave));
+          resolve({ cancelled });
+        };
+        const check = () => { if (table.phase !== 'playing') finish(false); };
+        const timer = setTimeout(() => finish(true), maxMs);
+        table.on('change', check);
+        check();
+      });
+    },
     async close() {
       if (closed) return;
       closed = true;

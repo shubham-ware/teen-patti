@@ -19,6 +19,16 @@ for (const url of lan) console.log(`  On the office Wi-Fi: ${url}`);
 if (app.db.countUsers() === 0) console.log('\n  The first account you create becomes the admin.');
 console.log('\n  Press Ctrl+C to stop.\n');
 
-const shutdown = async () => { await app.close(); process.exit(0); };
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+const stop = async () => { await app.close(); process.exit(0); };
+// Railway sends SIGTERM before a deploy replaces us: finish the hand in play first (a second SIGTERM stops at once).
+let draining = false;
+process.on('SIGTERM', async () => {
+  if (draining) return stop();
+  draining = true;
+  console.log('  Restart requested: finishing the hand in play…');
+  const { cancelled } = await app.drain({ maxMs: Number(process.env.DRAIN_MS) || 110000 });
+  if (cancelled) console.log('  The hand in play was cancelled.');
+  await new Promise((r) => setTimeout(r, 300)); // let the last toasts reach the browsers
+  await stop();
+});
+process.on('SIGINT', stop);
