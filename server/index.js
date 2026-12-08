@@ -1,19 +1,11 @@
 import { networkInterfaces } from 'node:os';
-import { join, dirname } from 'node:path';
-import { existsSync, mkdirSync, copyFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createApp } from './app.js';
 
 const port = Number(process.env.PORT) || 3000;
 // On Railway, attach a Volume and the DB lives on it automatically (the container disk is wiped on every deploy).
 const volume = process.env.RAILWAY_VOLUME_MOUNT_PATH;
 const dbPath = process.env.DB_PATH || (volume ? join(volume, 'teenpatti.db') : 'data/teenpatti.db');
-// One-time migration: if there is no database yet, start from the committed snapshot of the office DB.
-const seed = 'seed/teenpatti.db';
-if (!existsSync(dbPath) && existsSync(seed)) {
-  mkdirSync(dirname(dbPath), { recursive: true });
-  copyFileSync(seed, dbPath);
-  console.log(`  Seeded ${dbPath} from ${seed}`);
-}
 const app = await createApp({ port, dbPath });
 console.log(`  Database: ${dbPath}`);
 
