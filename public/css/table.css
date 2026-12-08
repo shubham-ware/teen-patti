@@ -211,13 +211,41 @@
 .dealer { --dh: 84px; display: grid; justify-items: center; margin-bottom: 4px; }
 .dealer-photo {
   --dw: calc(var(--dh) * .8); width: var(--dw); height: var(--dh); border-radius: 14px 14px 10px 10px;
-  /* head-to-neckline crop of the 592×756 source: x 60–500, y 40–590 */
-  background: url(/img/dealer.jpg) no-repeat;
-  background-size: calc(var(--dw) * 592 / 440) auto;
-  background-position: calc(var(--dw) * -60 / 440) calc(var(--dw) * -40 / 440);
+  background: center top / cover no-repeat;
+  position: relative; overflow: hidden;
   border: 2px solid var(--gold);
   box-shadow: 0 0 0 3px rgba(0,0,0,.35), 0 8px 18px rgba(0,0,0,.5), 0 0 22px rgba(232,194,106,.25);
 }
+/* Riya's head-to-neckline crop of the 592×756 source: x 60–500, y 40–590; uploaded photos just cover the frame */
+.dealer-photo.riya, .dealer-fade.riya {
+  background-image: url(/img/dealer.jpg); background-repeat: no-repeat;
+  background-size: calc(var(--dw) * 592 / 440) auto;
+  background-position: calc(var(--dw) * -60 / 440) calc(var(--dw) * -40 / 440);
+}
+.dealer-fade { position: absolute; inset: 0; background: center top / cover no-repeat; opacity: 0; transition: opacity .5s; }
+.dealer-fade.in { opacity: 1; }
+.dealer { position: relative; cursor: pointer; }
+.dealer:focus-visible .dealer-photo { outline: 2px solid var(--gold-3); outline-offset: 3px; }
+.dealer-photo.level-up { animation: dealer-level 1.2s ease-out; }
+@keyframes dealer-level {
+  0% { transform: scale(1); box-shadow: 0 0 0 3px rgba(0,0,0,.35), 0 0 0 0 rgba(255,225,130,.9); }
+  35% { transform: scale(1.1); box-shadow: 0 0 0 3px rgba(0,0,0,.35), 0 0 30px 12px rgba(255,225,130,.8); }
+  100% { transform: scale(1); box-shadow: 0 0 0 3px rgba(0,0,0,.35), 0 0 0 0 rgba(255,225,130,0); }
+}
+.dealer-lv {
+  position: absolute; top: 4px; right: -4px; font-size: .6rem; font-weight: 800; padding: 1px 6px; border-radius: 999px;
+  background: rgba(0,0,0,.75); color: var(--gold-3); border: 1px solid var(--gold);
+}
+.dealer-lv[hidden] { display: none; }
+.dealer-bubble {
+  position: absolute; left: 50%; top: 58%; transform: translateX(-50%); z-index: 12; pointer-events: none;
+  width: max-content; max-width: 170px; padding: 5px 10px; border-radius: 12px; text-align: center;
+  background: #fff8e6; color: #2b1606; font-size: .78rem; font-weight: 700; box-shadow: 0 4px 12px rgba(0,0,0,.5);
+  animation: bubble-in .25s ease-out;
+}
+@keyframes bubble-in { from { transform: translateX(-50%) scale(.7); opacity: 0; } }
+.dealer-bubble[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { .dealer-photo.level-up { animation-duration: .01s; } .dealer-fade { transition-duration: .01s; } }
 .dealer-tag {
   margin-top: -9px; position: relative; font-size: .62rem; font-weight: 800; letter-spacing: .18em;
   color: #2b1606; background: var(--gold); padding: 2px 8px; border-radius: 999px;

@@ -5,7 +5,7 @@ import { dirname } from 'node:path';
 import { HAND_NAMES } from './game/evaluate.js';
 import { MODES } from './game/modes.js';
 
-export const DEFAULT_SETTINGS = { boot: 10, chaalLimitX: 128, potLimitX: 1024, turnSeconds: 30, startingChips: 10000 };
+export const DEFAULT_SETTINGS = { boot: 10, chaalLimitX: 128, potLimitX: 1024, turnSeconds: 30, startingChips: 10000, dealerShiftHands: 10, dealerLevelTips: 100 };
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
@@ -42,6 +42,12 @@ CREATE TABLE IF NOT EXISTS hands (
   winner_ids TEXT NOT NULL,
   summary_json TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS dealers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  images_json TEXT NOT NULL DEFAULT '[]'
+);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ledger_at ON ledger(at);
 CREATE INDEX IF NOT EXISTS ledger_user ON ledger(user_id, id);
@@ -50,6 +56,28 @@ CREATE INDEX IF NOT EXISTS ledger_user ON ledger(user_id, id);
 /** True when the ledger row's user is among its hand's winners. */
 const WON = 'EXISTS (SELECT 1 FROM json_each(h.winner_ids) j WHERE j.value = l.user_id)';
 const CHART_POINTS = 120;
+
+const IMAGE_TYPES = ['jpeg', 'png', 'webp'];
+
+const dealerName = (name) => {
+  const n = String(name ?? '').trim();
+  if (n.length < 1 || n.length > 20) throw new Error('Dealer name must be 1–20 characters');
+  return n;
+};
+
+const parseImages = (json) => {
+  try {
+    const list = JSON.parse(json);
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+};
+
+const toDealer = (row) => {
+  const images = parseImages(row.images_json);
+  return { id: row.id, name: row.name, position: row.position, images, levels: images.length, versions: images.map((i) => i.version) };
+};
 
 const toUser = (row) => row && {
   id: row.id,
@@ -141,7 +169,7 @@ export function openDb(path = 'data/teenpatti.db') {
       ORDER BY chips DESC, username_lc`).all().map((r) => ({
         id: r.id, username: r.username, chips: r.chips, handsWon: r.hands_won, handsPlayed: r.hands_played, biggestPot: r.biggest_pot,
       })),
-    /** Leaderboard for hands since `since` (ms): net chips won at the table and from side-bets, hands, wins, best pot won. */
+    /** Leaderboard for hands since `since` (ms): net chips won at the table, from side-bets and after tips, hands, wins, best pot won. */
     leaderboardSince(since) {
       return q(`SELECT u.id, u.username, u.chips,
           SUM(l.delta) AS net,
@@ -149,7 +177,7 @@ export function openDb(path = 'data/teenpatti.db') {
           SUM(l.reason = 'hand' AND ${WON}) AS won,
           COALESCE(MAX(CASE WHEN l.reason = 'hand' AND ${WON} THEN h.pot END), 0) AS best
         FROM ledger l JOIN users u ON u.id = l.user_id LEFT JOIN hands h ON h.id = l.hand_id
-        WHERE l.at >= ? AND l.reason IN ('hand', 'sidebet')
+        WHERE l.at >= ? AND l.reason IN ('hand', 'sidebet', 'tip')
         GROUP BY u.id`).all(since).map((r) => ({
         id: r.id, username: r.username, chips: r.chips, net: r.net, handsPlayed: r.played, handsWon: r.won, biggestPot: r.best,
       }));
@@ -203,6 +231,7 @@ export function openDb(path = 'data/teenpatti.db') {
         longestWinStreak: longestWin,
         netFromHands: total('hand'),
         sideBetNet: total('sidebet'),
+        tips: -total('tip'),
         topUps: total('admin_add'),
         startingChips: total('signup'),
         chart,
@@ -244,6 +273,76 @@ export function openDb(path = 'data/teenpatti.db') {
       return all.filter((id) => id === 'classic' || list.includes(id));
     },
     setEnabledModes: (ids) => put('enabledModes', JSON.stringify(ids)),
+    listDealers: () => q('SELECT * FROM dealers ORDER BY position, id').all().map(toDealer),
+    createDealer(name) {
+      const n = dealerName(name);
+      return tx(() => {
+        const last = q('SELECT COALESCE(MAX(position), 0) AS p FROM dealers').get().p;
+        return Number(q('INSERT INTO dealers (name, position) VALUES (?, ?)').run(n, last + 1).lastInsertRowid);
+      });
+    },
+    renameDealer(id, name) {
+      const n = dealerName(name);
+      if (q('UPDATE dealers SET name = ? WHERE id = ?').run(n, id).changes === 0) throw new Error('No such dealer');
+    },
+    moveDealer(id, dir) {
+      tx(() => {
+        const me = q('SELECT id, position FROM dealers WHERE id = ?').get(id);
+        if (!me) throw new Error('No such dealer');
+        const other = dir < 0
+          ? q('SELECT id, position FROM dealers WHERE position < ? ORDER BY position DESC LIMIT 1').get(me.position)
+          : q('SELECT id, position FROM dealers WHERE position > ? ORDER BY position LIMIT 1').get(me.position);
+        if (!other) return;
+        q('UPDATE dealers SET position = ? WHERE id = ?').run(other.position, me.id);
+        q('UPDATE dealers SET position = ? WHERE id = ?').run(me.position, other.id);
+      });
+    },
+    deleteDealer(id) {
+      tx(() => {
+        q("DELETE FROM settings WHERE key LIKE ?").run(`dealerVer:${id}:%`);
+        q('DELETE FROM dealers WHERE id = ?').run(id);
+      });
+    },
+    /** Replace level `level`'s image (version + 1) or append the next level (version 1). Returns the new version. */
+    setDealerImage(id, level, type) {
+      return tx(() => {
+        const row = q('SELECT images_json FROM dealers WHERE id = ?').get(id);
+        if (!row) throw new Error('No such dealer');
+        if (!IMAGE_TYPES.includes(type)) throw new Error('Bad image type');
+        const images = parseImages(row.images_json);
+        if (!Number.isInteger(level) || level < 0 || level > images.length) throw new Error(`Upload level ${images.length} first`);
+        // Versions only go up per dealer+level, even across remove-then-reupload (the floor remembers removed levels).
+        const floor = Number(q('SELECT value FROM settings WHERE key = ?').get(`dealerVer:${id}:${level}`)?.value) || 0;
+        const cur = level < images.length ? Number(images[level].version) || 0 : 0;
+        const version = Math.max(floor, cur) + 1;
+        images[level] = { type, version };
+        q('UPDATE dealers SET images_json = ? WHERE id = ?').run(JSON.stringify(images), id);
+        return version;
+      });
+    },
+    deleteLastDealerLevel(id) {
+      tx(() => {
+        const row = q('SELECT images_json FROM dealers WHERE id = ?').get(id);
+        if (!row) throw new Error('No such dealer');
+        const images = parseImages(row.images_json);
+        if (!images.length) return;
+        const gone = images.pop();
+        q('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+          .run(`dealerVer:${id}:${images.length}`, String(Number(gone.version) || 0));
+        q('UPDATE dealers SET images_json = ? WHERE id = ?').run(JSON.stringify(images), id);
+      });
+    },
+    getDealerShift() {
+      const row = q("SELECT value FROM settings WHERE key = 'dealerShift'").get();
+      if (!row) return null;
+      try {
+        const v = JSON.parse(row.value);
+        return v && typeof v === 'object' ? v : null;
+      } catch {
+        return null;
+      }
+    },
+    setDealerShift: (snapshot) => put('dealerShift', JSON.stringify(snapshot)),
     createSession(userId) {
       const token = randomBytes(24).toString('hex');
       q('INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)').run(token, userId, now());

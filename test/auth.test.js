@@ -82,7 +82,7 @@ test('addChips and leaderboard ordering', () => {
 
 test('settings have defaults and can be changed', () => {
   const db = fresh();
-  assert.deepEqual(db.getSettings(), { boot: 10, chaalLimitX: 128, potLimitX: 1024, turnSeconds: 30, startingChips: 10000 });
+  assert.deepEqual(db.getSettings(), { boot: 10, chaalLimitX: 128, potLimitX: 1024, turnSeconds: 30, startingChips: 10000, dealerShiftHands: 10, dealerLevelTips: 100 });
   db.setSettings({ boot: 20 });
   assert.equal(db.getSettings().boot, 20);
   register(db, 'Riya', '1234');

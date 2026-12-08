@@ -6,7 +6,8 @@ const port = Number(process.env.PORT) || 3000;
 // On Railway, attach a Volume and the DB lives on it automatically (the container disk is wiped on every deploy).
 const volume = process.env.RAILWAY_VOLUME_MOUNT_PATH;
 const dbPath = process.env.DB_PATH || (volume ? join(volume, 'teenpatti.db') : 'data/teenpatti.db');
-const app = await createApp({ port, dbPath });
+const dealersDir = process.env.DEALERS_DIR || (volume ? join(volume, 'dealers') : 'data/dealers');
+const app = await createApp({ port, dbPath, dealersDir });
 console.log(`  Database: ${dbPath}`);
 
 const lan = Object.values(networkInterfaces()).flat()

@@ -53,7 +53,8 @@ export function createStats({ send }) {
       box.appendChild(t);
     }
     $('stats-foot').textContent = `Started with ${fmt(s.startingChips)} · admin top-ups ${fmt(s.topUps)}`
-      + (s.biggestLoss ? ` · biggest loss ${fmt(-s.biggestLoss)}` : '');
+      + (s.biggestLoss ? ` · biggest loss ${fmt(-s.biggestLoss)}` : '')
+      + (s.tips > 0 ? ` · tipped ${fmt(s.tips)}` : '');
   }
 
   function el(name, attrs, text) {

@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { createDeck, shuffle } from './deck.js';
 import { MODES, modeById } from './modes.js';
+import { DealerDesk } from './dealers.js';
 
 export const MAX_SEATS = 10;
 export const COUNTDOWN_MS = 5000;
@@ -20,12 +21,16 @@ export const realClock = {
 class GameError extends Error {}
 const fail = (msg) => { throw new GameError(msg); };
 
+const dealerSettings = (s = {}) => Object.fromEntries(
+  ['dealerShiftHands', 'dealerLevelTips'].filter((k) => s[k] !== undefined).map((k) => [k, s[k]]),
+);
+
 /**
  * Authoritative Teen Patti table. Pure game logic: no sockets, no DB.
  * Emits 'event' (animation cues), 'change' (state changed), 'handEnd' (persist deltas).
  */
 export class Table extends EventEmitter {
-  constructor({ settings, clock = realClock, deckFn = () => shuffle(createDeck()), handNumber = 0, timing = {}, modeId = 'classic', enabledModes = MODES.map((m) => m.id) }) {
+  constructor({ settings, clock = realClock, deckFn = () => shuffle(createDeck()), handNumber = 0, timing = {}, modeId = 'classic', enabledModes = MODES.map((m) => m.id), desk }) {
     super();
     this.enabledModes = [...new Set([...enabledModes, 'classic'])];
     if (!this.enabledModes.includes(modeId)) modeId = 'classic';
@@ -48,6 +53,21 @@ export class Table extends EventEmitter {
     this.timer = null; // countdown / result timer
     this.turnTimer = null;
     this.paused = null; // null | 'saveFailed' | 'restarting': no new hand is dealt while set
+    this.unsaved = new Set(); // userIds with a hand result that failed to save (set by the app)
+    this.desk = desk ?? new DealerDesk({ roster: [], settings: dealerSettings(settings) });
+    this.desk.on('event', (e) => this._emit(e));
+    this.desk.on('state', () => this._changed());
+  }
+
+  /** The dealer's shift is between hands unless a hand is being played. */
+  handInPlay() { return this.phase === 'playing'; }
+
+  /** Seated, in the hand being played, and not packed. */
+  inLiveHand(userId) {
+    const idx = this.seatOf(userId);
+    if (idx === null || this.phase !== 'playing' || !this.hand) return false;
+    const p = this.hand.players[idx];
+    return !!p && p.userId === userId && !p.packed;
   }
 
   // ---------- seating ----------
@@ -115,11 +135,11 @@ export class Table extends EventEmitter {
   }
 
   /** Admin top-up for a seated player. Affects balance only, never the pot. */
-  addChips(userId, amount) {
+  addChips(userId, amount, { topUp = true } = {}) {
     const idx = this.seatOf(userId);
     if (idx === null) return false;
     this.seats[idx].chips += amount;
-    this.seats[idx].session.topUps += amount; // admin top-ups count as rebuys, not winnings
+    if (topUp) this.seats[idx].session.topUps += amount; // admin top-ups count as rebuys, not winnings
     this._maybeCountdown();
     this._changed();
     return true;
@@ -127,6 +147,7 @@ export class Table extends EventEmitter {
 
   updateSettings(settings) {
     this.settings = { ...this.settings, ...settings };
+    this.desk.updateSettings(dealerSettings(settings));
     this._maybeCountdown();
     this._changed();
   }
@@ -266,6 +287,7 @@ export class Table extends EventEmitter {
       this._changed();
       return;
     }
+    this.desk.beforeDeal();
     const { boot, chaalLimitX, potLimitX, turnSeconds } = this.settings;
     const dealer = this.lastDealer === null ? eligible[0] : this._nextIn(eligible, this.lastDealer);
     this.lastDealer = dealer;

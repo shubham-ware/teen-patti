@@ -293,3 +293,35 @@ input { font: inherit; }
 .menu-pop button:disabled { opacity: .55; cursor: default; }
 .admin-modes { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 12px; }
 .admin-mode { display: flex; gap: 6px; align-items: center; }
+
+/* ================= dealers: tip sheet (overlay, never in the action bar) and admin ================= */
+.tip-backdrop { position: fixed; inset: 0; z-index: 58; display: flex; align-items: flex-end; justify-content: center; background: rgba(0,0,0,.45); }
+.tip-backdrop[hidden] { display: none; }
+.tip-card {
+  width: min(440px, 100%); box-sizing: border-box; display: grid; gap: 10px; padding: 14px 16px max(16px, env(safe-area-inset-bottom));
+  background: var(--panel); border: 1px solid var(--panel-line); border-bottom: 0; border-radius: 18px 18px 0 0; box-shadow: var(--shadow);
+}
+.tip-head { display: flex; justify-content: space-between; align-items: center; font-family: var(--font-display); color: var(--gold); letter-spacing: .05em; }
+.tip-amounts { display: flex; gap: 10px; }
+.tip-amounts .btn { flex: 1 1 0; }
+.tip-hint { margin: 0; min-height: 1.2em; text-align: center; font-size: .9rem; color: var(--ink-dim); }
+
+.admin-dealers { display: grid; gap: 10px; }
+.dealer-shift-line { margin: 0; color: var(--ink); }
+.dealer-pick, .dealer-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.admin-dealers select, .admin-dealers input[type=text], .dealer-add input, .dealer-row input[type=text] {
+  background: rgba(0,0,0,.4); border: 1px solid var(--panel-line); color: var(--ink); border-radius: 8px; padding: 6px 8px; user-select: text;
+}
+.dealer-list { display: grid; gap: 8px; }
+.dealer-row { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--panel-line); border-radius: 12px; background: rgba(0,0,0,.2); }
+.dealer-row .dealer-thumbs { display: flex; flex-wrap: wrap; gap: 6px; min-height: 50px; align-items: center; }
+.dealer-row .dealer-thumbs img { width: 40px; height: 50px; object-fit: cover; border-radius: 6px; border: 1px solid var(--gold); }
+.dealer-row .dealer-thumbs small { color: var(--ink-dim); }
+.dealer-row .ctrl { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.dealer-row .btn { padding: .45em .9em; font-size: .85rem; }
+.dealer-row .dealer-file { display: none; }
+.dealer-confirm { display: inline-flex; gap: 6px; align-items: center; }
+
+.dealer-thumb { display: inline-grid; gap: 3px; justify-items: center; }
+.dealer-thumb .btn { padding: .2em .5em; font-size: .7rem; }
+.dealer-row .not-ready { color: #f0a050; font-weight: 700; }
