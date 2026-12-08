@@ -269,3 +269,17 @@ input { font: inherit; }
 .admin-paused { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 12px; margin-bottom: 12px; border: 1px solid #ff8a80; border-radius: 12px; background: rgba(255, 82, 82, .12); }
 .admin-paused[hidden] { display: none; }
 .admin-paused p { margin: 0; flex: 1 1 240px; }
+
+/* ---------- phones: the top bar keeps ♠, chips and ☰; the rest moves into the menu ---------- */
+.menu-pop .narrow-only { display: none; }
+@media (max-width: 600px) {
+  .topbar { gap: 8px; padding-left: 10px; padding-right: 10px; }
+  .topbar-right { gap: 6px; }
+  .brand-words { display: none; }
+  #btn-sound, #btn-board, #btn-admin { display: none; }
+  .menu-pop .narrow-only { display: block; }
+  .menu-pop .narrow-only[hidden] { display: none; }
+}
+/* the 😀 button beside your own seat at the bottom (moved there by app.js on narrow portrait screens) */
+.me-slot > #react-menu { flex: none; order: 9; }
+.me-slot > #react-menu .react-pop { top: auto; bottom: calc(100% + 6px); right: 0; }

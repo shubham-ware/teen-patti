@@ -114,6 +114,7 @@ function connect(token) {
     me = m;
     $('my-balance').querySelector('b').textContent = fmt(m.chips);
     $('btn-admin').hidden = !m.isAdmin;
+    $('m-admin').hidden = !m.isAdmin;
     $('menu-who').textContent = m.username;
     if (m.isAdmin && location.pathname === '/admin' && !admin.isOpen()) admin.open();
     renderBoard();
@@ -268,11 +269,28 @@ document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () 
   $('tab-log').hidden = t.dataset.tab !== 'log';
 }));
 $('btn-admin').addEventListener('click', () => admin.open());
+$('m-admin').addEventListener('click', () => admin.open());
+$('m-board').addEventListener('click', () => drawer.classList.add('open'));
+
+// Phones in portrait: the 😀 button sits beside your own seat at the bottom instead of in the top bar.
+const narrowMQ = matchMedia('(max-width: 600px) and (orientation: portrait)');
+const placeReact = () => {
+  const r = $('react-menu');
+  if (narrowMQ.matches) $('me-slot').appendChild(r);
+  else $('btn-sound').before(r);
+};
+narrowMQ.addEventListener('change', placeReact);
+placeReact();
 
 const soundBtn = $('btn-sound');
-const paintSound = () => { soundBtn.textContent = isMuted() ? '🔇' : '🔊'; };
+const paintSound = () => {
+  soundBtn.textContent = isMuted() ? '🔇' : '🔊';
+  $('m-sound').textContent = isMuted() ? 'Sound: off' : 'Sound: on';
+};
 paintSound();
-soundBtn.addEventListener('click', () => { setMuted(!isMuted()); paintSound(); unlock(); sfx.chip(); });
+const toggleSound = () => { setMuted(!isMuted()); paintSound(); unlock(); sfx.chip(); };
+soundBtn.addEventListener('click', toggleSound);
+$('m-sound').addEventListener('click', toggleSound);
 
 const reactPop = $('react-pop');
 $('btn-react').addEventListener('click', (e) => { e.stopPropagation(); reactPop.hidden = !reactPop.hidden; });
