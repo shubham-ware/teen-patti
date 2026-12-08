@@ -98,3 +98,13 @@ test('stats and period leaderboard over sockets', async () => {
   assert.match((await call(a, 'leaderboard', { since: 'yesterday' })).error, /since/);
   assert.equal((await call(a, 'leaderboard', {})).leaderboard.length, 1, 'no period: all-time board as before');
 });
+
+test('tips count in the period leaderboard net and in userStats, not as hands', () => {
+  const { db, a } = world();
+  db.addChips(a, -10, 'tip');
+  const row = db.leaderboardSince(0).find((r) => r.username === 'Ana');
+  assert.deepEqual([row.net, row.handsPlayed, row.handsWon, row.biggestPot], [-10, 0, 0, 0]);
+  db.addChips(a, -10, 'tip');
+  assert.equal(db.userStats(a).tips, 20);
+  assert.equal(db.userStats(a).netFromHands, 0);
+});

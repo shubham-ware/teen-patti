@@ -3,7 +3,7 @@ import { flyCardBack, flyChips, confetti, banner, speed, toast, floatEmoji } fro
 import { sfx } from './sound.js';
 import { actionKey } from './action-key.js';
 import { badgeLines } from './mode-text.js';
-import { shownLevel, imageKey, tipSheetShouldClose } from './dealer-img.js';
+import { shownLevel, imageKey, tipSheetShouldClose, tipSheetBlocked } from './dealer-img.js';
 
 const SEATS = 10;
 const $ = (id) => document.getElementById(id);
@@ -695,7 +695,11 @@ export function createTableView({ send, getMe = () => null, images = null, showL
 
   const tipSheet = $('tip-sheet');
   const tipBtns = [];
-  function openTip() { tipSheet.hidden = false; if (view) renderTip(view); }
+  function openTip() {
+    if (view && tipSheetBlocked(view)) { toast(view.me.tip.reason); return; }
+    tipSheet.hidden = false;
+    if (view) renderTip(view);
+  }
   function closeTip() { tipSheet.hidden = true; }
   function renderTip(v) {
     if (tipSheet.hidden) return;

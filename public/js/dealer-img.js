@@ -48,3 +48,13 @@ export function tipSheetShouldClose(prev, v) {
   const myTurn = v.me.seat != null && v.turnSeat === v.me.seat && !(prev && prev.turnSeat === prev.me?.seat && prev.me?.seat != null);
   return dealtIn || myTurn;
 }
+
+/** The reason a tap on the dealer should only toast: you are in a live hand, where the sheet would cover the action bar. */
+export const LIVE_HAND_TIP_REASON = 'Tip between hands, or after you pack';
+export const tipSheetBlocked = (v) => v?.me?.tip?.reason === LIVE_HAND_TIP_REASON;
+
+/** Dealers that can be picked as next: those with at least one image. */
+export const readyDealers = (dealers) => dealers.filter((d) => d.levels > 0);
+
+/** Toast for "Change now": a shift with no hands yet means the change already happened. */
+export const changeNowMessage = (shift) => (shift.handsThisShift === 0 ? 'Changed' : 'Dealer changes at the next deal');

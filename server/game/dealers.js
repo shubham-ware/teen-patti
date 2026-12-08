@@ -165,6 +165,7 @@ export class DealerDesk extends EventEmitter {
     this._levelFloor = 0;
     this._override = null;
     this._changePending = false;
+    if (next.id === RIYA.id && same) return; // Riya to Riya: nothing to announce
     this.emit('event', { type: 'dealerShift', dealerName: next.name, sameDealer: same });
   }
 

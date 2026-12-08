@@ -1,5 +1,6 @@
 import { fmt } from './cards.js';
 import { toast } from './fx.js';
+import { readyDealers, changeNowMessage } from './dealer-img.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -42,15 +43,18 @@ export function createAdmin({ send, getMe, images, getToken }) {
   function renderDealers({ dealers, shift }) {
     $('dealer-shift-line').textContent = `On shift: ${shift.currentName} (hand ${shift.handsThisShift} of ${shift.shiftHands}) · Next: ${shift.nextName}`;
     const pick = $('dealer-pick');
+    const keep = pick.value; // the repaint must not reset what the admin is choosing
     pick.innerHTML = '';
-    for (const d of dealers) {
+    const pickable = readyDealers(dealers);
+    for (const d of pickable) {
       const o = document.createElement('option');
       o.value = d.id;
       o.textContent = d.name;
       if (d.id === shift.nextId) o.selected = true;
       pick.appendChild(o);
     }
-    $('dealer-pick-go').disabled = !dealers.length;
+    if (keep && pickable.some((d) => String(d.id) === keep)) pick.value = keep;
+    $('dealer-pick-go').disabled = !pickable.length;
     const box = $('dealer-list');
     box.innerHTML = '';
     for (const d of dealers) box.appendChild(dealerRow(d));
@@ -148,7 +152,7 @@ export function createAdmin({ send, getMe, images, getToken }) {
   });
   $('dealer-change').addEventListener('click', async () => {
     const r = await dealerOp({ op: 'changeNow' });
-    if (r.ok) toast('Dealer changes at the next deal');
+    if (r.ok) toast(changeNowMessage(r.shift));
   });
 
   function renderModes(modes) {

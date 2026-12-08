@@ -72,3 +72,13 @@ test('tipSheetShouldClose: dealt in or my turn begins', async () => {
   assert.equal(tipSheetShouldClose(mine, mine), false);
   assert.equal(tipSheetShouldClose(null, idle), false);
 });
+
+test('tip sheet blocked in a live hand; admin helpers', async () => {
+  const { tipSheetBlocked, readyDealers, changeNowMessage } = await import('../public/js/dealer-img.js');
+  assert.equal(tipSheetBlocked({ me: { tip: { reason: 'Tip between hands, or after you pack' } } }), true);
+  assert.equal(tipSheetBlocked({ me: { tip: { reason: 'Wait a moment before tipping again' } } }), false);
+  assert.equal(tipSheetBlocked({ me: { tip: { reason: null } } }), false);
+  assert.deepEqual(readyDealers([{ id: 1, levels: 0 }, { id: 2, levels: 2 }]), [{ id: 2, levels: 2 }]);
+  assert.equal(changeNowMessage({ handsThisShift: 0 }), 'Changed');
+  assert.equal(changeNowMessage({ handsThisShift: 2 }), 'Dealer changes at the next deal');
+});

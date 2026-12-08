@@ -8,7 +8,7 @@ import { register, login, hashPin, validatePin, publicUser } from './auth.js';
 import { Table } from './game/table.js';
 import { MODES } from './game/modes.js';
 import { buildView } from './game/view.js';
-import { DealerDesk, TIP_AMOUNTS } from './game/dealers.js';
+import { DealerDesk, TIP_AMOUNTS, TIP_GAP_MS } from './game/dealers.js';
 import { MAX_IMAGE_BYTES, sniffImage, createImageStore } from './dealer-images.js';
 import { createLockout, formatWait } from './lockout.js';
 
@@ -208,6 +208,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
   const leaderboard = () => db.leaderboard().map((r) => ({ ...r, online: online.has(r.id) }));
   function broadcastLeaderboard() { io.emit('leaderboard', leaderboard()); }
 
+  const tipTimers = new Set();
   let pending = false;
   const broadcastState = () => {
     if (pending) return;
@@ -411,6 +412,10 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       db.addChips(id, -amount, 'tip');
       table.addChips(id, -amount, { topUp: false });
       desk.tip({ userId: id, name: u.username, amount });
+      // Nothing else may re-render when the gap ends, so push one fresh state then.
+      const t = setTimeout(() => { tipTimers.delete(t); if (!closed) broadcastState(); }, TIP_GAP_MS + 20);
+      t.unref();
+      tipTimers.add(t);
       io.to(`user:${id}`).emit('me', meFor(id));
       broadcastLeaderboard();
     });
@@ -500,6 +505,8 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     async close() {
       if (closed) return;
       closed = true;
+      for (const t of tipTimers) clearTimeout(t);
+      tipTimers.clear();
       table.destroy();
       io.disconnectSockets(true);
       const done = new Promise((resolve) => io.close(() => resolve()));

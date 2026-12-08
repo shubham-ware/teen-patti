@@ -305,3 +305,13 @@ test('delete the on-shift dealer mid-hand with no one else ready: hand finishes,
   await until(() => admin.latest.phase === 'playing' && admin.latest.handNumber === 2);
   assert.deepEqual([admin.latest.dealer.id, admin.latest.dealer.name], ['riya', 'Riya']);
 });
+
+test('after a tip the tipper gets a fresh state once the gap ends, on a quiet table', async () => {
+  const { users } = await start();
+  const [a] = await users('Ana');
+  await call(a, 'sit', { seat: 0 });
+  await until(() => a.latest.me.tip.allowed);
+  assert.equal((await call(a, 'dealer:tip', { amount: 10 })).ok, true);
+  await until(() => a.latest.me.tip.reason === 'Wait a moment before tipping again');
+  await until(() => a.latest.me.tip.allowed, 3500);
+});

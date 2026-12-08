@@ -103,7 +103,7 @@ A wild card becomes whatever card makes the best hand, but the three cards of a 
 
 The table shares one dealer, who works a shift of `dealerShiftHands` hands (default 10). She changes only between hands, just before the next deal, with a "<name> takes over the table" banner. In the admin panel's Dealers section, **Pick next** chooses who takes the next shift, and **Change now** switches at the end of the hand in play (or straight away if no hand is on).
 
-**Tipping:** tap the dealer, or use ☰ → **Tip the dealer**. Amounts are 10, 50 or 100. You can tip while seated and between hands, or after you pack or while sitting out, but not during a live hand or while your last hand is still being saved. Each player can tip once every 3 seconds, and never more than their chips. Tipped chips leave the game: they come off your balance and are recorded as a `tip`.
+**Tipping:** tap the dealer, or use ☰ → **Tip the dealer**. Amounts are 10, 50 or 100. You can tip while seated and between hands, or after you pack or while sitting out, but not during a live hand or while your last hand is still being saved. Each player can tip once every 3 seconds, and never more than their chips. Tipped chips leave the game: they come off your balance and count as a loss on the leaderboard.
 
 **Tips never change the cards, the shuffle or the odds.**
 

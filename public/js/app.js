@@ -205,7 +205,7 @@ function renderBoard() {
   else rows.sort((a, b) => money(b) - money(a) || a.username.localeCompare(b.username));
   const label = { today: 'today', week: 'this week' }[lb.period];
   $('board-note').textContent = [
-    all ? 'Chips = balance now.' : `Chips = won or lost ${label}, side-bets included.`,
+    all ? 'Chips = balance now.' : `Chips = won or lost ${label}, side-bets and tips included.`,
     lb.sort === 'rate' ? `Win rate ranks players with ${min}+ hands first.` : '',
     !rows.length ? `No hands played ${label ?? 'yet'}.` : '',
   ].filter(Boolean).join(' ');

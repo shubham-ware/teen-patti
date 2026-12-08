@@ -94,3 +94,13 @@ test('getSettings has dealer defaults and stays numeric', () => {
   assert.ok(Object.values(s).every((v) => typeof v === 'number'));
   assert.equal(db.setSettings({ dealerShiftHands: 5 }).dealerShiftHands, 5);
 });
+
+test('a re-uploaded level never reuses an earlier version', () => {
+  const db = openDb(':memory:');
+  const id = db.createDealer('Asha');
+  const first = db.setDealerImage(id, 0, 'png');
+  db.deleteLastDealerLevel(id);
+  const again = db.setDealerImage(id, 0, 'png');
+  assert.notEqual(again, first);
+  assert.ok(again > first);
+});

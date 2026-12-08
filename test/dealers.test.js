@@ -259,3 +259,15 @@ test('lowering then raising dealerLevelTips does not drop the level', () => {
   desk.updateSettings({ dealerLevelTips: 100 });
   assert.equal(desk.level, 2);
 });
+
+test('Riya to Riya resets the counters silently, no new-shift event', () => {
+  const { desk, events } = make([C]);
+  deals(desk, 3);
+  desk.tip({ userId: 'u', name: 'U', amount: 100 });
+  events.length = 0;
+  desk.beforeDeal();
+  assert.equal(desk.current.id, 'riya');
+  assert.equal(desk.handsThisShift, 1);
+  assert.equal(desk.shiftTips, 0);
+  assert.deepEqual(events.filter((e) => e.type === 'dealerShift'), []);
+});

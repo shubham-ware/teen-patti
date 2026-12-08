@@ -169,7 +169,7 @@ export function openDb(path = 'data/teenpatti.db') {
       ORDER BY chips DESC, username_lc`).all().map((r) => ({
         id: r.id, username: r.username, chips: r.chips, handsWon: r.hands_won, handsPlayed: r.hands_played, biggestPot: r.biggest_pot,
       })),
-    /** Leaderboard for hands since `since` (ms): net chips won at the table and from side-bets, hands, wins, best pot won. */
+    /** Leaderboard for hands since `since` (ms): net chips won at the table, from side-bets and after tips, hands, wins, best pot won. */
     leaderboardSince(since) {
       return q(`SELECT u.id, u.username, u.chips,
           SUM(l.delta) AS net,
@@ -177,7 +177,7 @@ export function openDb(path = 'data/teenpatti.db') {
           SUM(l.reason = 'hand' AND ${WON}) AS won,
           COALESCE(MAX(CASE WHEN l.reason = 'hand' AND ${WON} THEN h.pot END), 0) AS best
         FROM ledger l JOIN users u ON u.id = l.user_id LEFT JOIN hands h ON h.id = l.hand_id
-        WHERE l.at >= ? AND l.reason IN ('hand', 'sidebet')
+        WHERE l.at >= ? AND l.reason IN ('hand', 'sidebet', 'tip')
         GROUP BY u.id`).all(since).map((r) => ({
         id: r.id, username: r.username, chips: r.chips, net: r.net, handsPlayed: r.played, handsWon: r.won, biggestPot: r.best,
       }));
@@ -231,6 +231,7 @@ export function openDb(path = 'data/teenpatti.db') {
         longestWinStreak: longestWin,
         netFromHands: total('hand'),
         sideBetNet: total('sidebet'),
+        tips: -total('tip'),
         topUps: total('admin_add'),
         startingChips: total('signup'),
         chart,
@@ -296,7 +297,12 @@ export function openDb(path = 'data/teenpatti.db') {
         q('UPDATE dealers SET position = ? WHERE id = ?').run(me.position, other.id);
       });
     },
-    deleteDealer: (id) => q('DELETE FROM dealers WHERE id = ?').run(id),
+    deleteDealer(id) {
+      tx(() => {
+        q("DELETE FROM settings WHERE key LIKE ?").run(`dealerVer:${id}:%`);
+        q('DELETE FROM dealers WHERE id = ?').run(id);
+      });
+    },
     /** Replace level `level`'s image (version + 1) or append the next level (version 1). Returns the new version. */
     setDealerImage(id, level, type) {
       return tx(() => {
@@ -305,7 +311,10 @@ export function openDb(path = 'data/teenpatti.db') {
         if (!IMAGE_TYPES.includes(type)) throw new Error('Bad image type');
         const images = parseImages(row.images_json);
         if (!Number.isInteger(level) || level < 0 || level > images.length) throw new Error(`Upload level ${images.length} first`);
-        const version = level < images.length ? (Number(images[level].version) || 0) + 1 : 1;
+        // Versions only go up per dealer+level, even across remove-then-reupload (the floor remembers removed levels).
+        const floor = Number(q('SELECT value FROM settings WHERE key = ?').get(`dealerVer:${id}:${level}`)?.value) || 0;
+        const cur = level < images.length ? Number(images[level].version) || 0 : 0;
+        const version = Math.max(floor, cur) + 1;
         images[level] = { type, version };
         q('UPDATE dealers SET images_json = ? WHERE id = ?').run(JSON.stringify(images), id);
         return version;
@@ -317,7 +326,9 @@ export function openDb(path = 'data/teenpatti.db') {
         if (!row) throw new Error('No such dealer');
         const images = parseImages(row.images_json);
         if (!images.length) return;
-        images.pop();
+        const gone = images.pop();
+        q('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+          .run(`dealerVer:${id}:${images.length}`, String(Number(gone.version) || 0));
         q('UPDATE dealers SET images_json = ? WHERE id = ?').run(JSON.stringify(images), id);
       });
     },
