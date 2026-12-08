@@ -229,6 +229,7 @@ export function createTableView({ send, getMe = () => null }) {
     renderMyHand(v, dealing);
     renderActions(v);
     renderSideshow(v);
+    renderFriendly(v);
     updateStatus();
   }
 
@@ -409,7 +410,7 @@ export function createTableView({ send, getMe = () => null }) {
     if (me.packed) {
       const targets = v.phase === 'playing' ? (a.friendly ?? []) : [];
       if (v.phase === 'playing' && me.friendlyWaiting) {
-        actionBar.appendChild(msg(`Waiting for ${me.friendlyWaiting.toName} to answer your friendly show…`));
+        actionBar.appendChild(msg('You packed')); // the floating card above shows the wait
       } else if (targets.length) {
         actionBar.appendChild(msg('You packed. Friendly show: ask a player to show you their cards'));
         const asks = row('act-sec friendly-asks');
@@ -423,7 +424,6 @@ export function createTableView({ send, getMe = () => null }) {
       return;
     }
     if (v.phase !== 'playing') return;
-    if (me.friendlyPrompt) actionBar.appendChild(friendlyPrompt(me.friendlyPrompt));
     const myTurn = v.turnSeat === me.seat && !v.sideshow;
     if (myTurn) {
       const flag = document.createElement('div');
@@ -498,18 +498,29 @@ export function createTableView({ send, getMe = () => null }) {
     actionBar.appendChild(box);
   }
 
-  /** "X asks to see your cards" with Deny / Show. Doesn't block the action buttons below it. */
-  function friendlyPrompt(p) {
-    const box = document.createElement('div');
-    box.className = 'friendly-prompt';
-    const text = document.createElement('span');
-    text.textContent = `${p.fromName} (packed) asks to see your cards. Only they will see them.`;
-    box.append(
-      text,
-      btn('Deny', '', 'btn-ghost', () => send('friendlyReply', { accept: false })),
-      btn('Show', 'to them', 'btn-gold', () => send('friendlyReply', { accept: true })),
-    );
-    return box;
+  // ---------- friendly show: a floating card, so it never moves the betting buttons ----------
+  const fsCard = $('friendly-card');
+  let fsKey = '';
+  $('fs-deny').addEventListener('click', () => send('friendlyReply', { accept: false }));
+  $('fs-show').addEventListener('click', () => send('friendlyReply', { accept: true }));
+
+  function renderFriendly(v) {
+    const me = v.me;
+    const playing = v.phase === 'playing';
+    const ask = playing ? me.friendlyPrompt : null; // someone asked me
+    const wait = playing && !ask ? me.friendlyWaiting : null; // I asked someone
+    fsCard.hidden = !ask && !wait;
+    if (fsCard.hidden) { fsKey = ''; return; }
+    const key = ask ? `${v.handNumber}:${ask.fromSeat}>${me.seat}` : `${v.handNumber}:${me.seat}>${wait.toSeat}`;
+    if (key === fsKey) return;
+    fsKey = key;
+    $('friendly-text').textContent = ask
+      ? `${ask.fromName} (packed) asks to see your cards. Only they will see them.`
+      : `Friendly show: waiting for ${wait.toName} to answer…`;
+    $('friendly-btns').hidden = !ask;
+    const bar = $('friendly-bar');
+    bar.getAnimations().forEach((x) => x.cancel());
+    bar.animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], { duration: (ask ?? wait).endsIn ?? 15000, fill: 'forwards' });
   }
 
   /** The card you get when you leave your seat: how the time at the table went. */
@@ -655,16 +666,20 @@ export function createTableView({ send, getMe = () => null }) {
         floatEmoji(avatarOf(e.seat), e.emoji);
         break;
       case 'friendlyRequest':
-        if (e.to === view.me.seat) sfx.alert();
-        else if (e.from !== view.me.seat) toast(`${nameOf(e.from)} asked ${nameOf(e.to)} for a friendly show`);
+        if (e.to === view.me.seat) sfx.alert(); // others: the hand log is enough
         break;
       case 'friendlyResult':
         if (e.outcome === 'cancelled') break;
         if (e.from === view.me.seat) {
           toast(e.outcome === 'accepted' ? `${nameOf(e.to)} showed you their cards` : `${nameOf(e.to)} declined your friendly show`, e.outcome === 'accepted' ? '' : 'err');
-          if (e.outcome === 'accepted') sfx.flip();
-        } else if (e.to !== view.me.seat) {
-          toast(e.outcome === 'accepted' ? `${nameOf(e.to)} showed ${nameOf(e.from)} their cards` : `${nameOf(e.to)} declined ${nameOf(e.from)}'s friendly show`);
+          if (e.outcome === 'accepted') {
+            sfx.flip();
+            const spot = spotEls[e.to];
+            spot.classList.remove('friendly-reveal');
+            void spot.offsetWidth; // restart the glow
+            spot.classList.add('friendly-reveal');
+            setTimeout(() => spot.classList.remove('friendly-reveal'), 2500);
+          }
         }
         break;
       case 'show':

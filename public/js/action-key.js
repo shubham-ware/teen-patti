@@ -8,8 +8,9 @@ export function actionKey(v, extra = {}) {
   const sb = v.sideBets;
   return JSON.stringify([
     v.phase, v.seq, v.turnSeat, !!v.sideshow, v.settings?.boot,
-    me.seat, me.inHand, me.packed, me.seen, me.actions, me.sideBet,
-    me.friendlyPrompt?.fromSeat ?? null, me.friendlyWaiting?.toSeat ?? null,
+    // friendlyReply / friendlyPrompt are left out: that request lives in its own floating card, not the bar.
+    me.seat, me.inHand, me.packed, me.seen, { ...me.actions, friendlyReply: undefined }, me.sideBet,
+    me.friendlyWaiting?.toSeat ?? null,
     sb ? [sb.open, sb.pool, sb.min, sb.bets] : null,
     v.seats.map((s) => s && [s.name, s.chips, s.sittingOut, s.inHand, s.packed, s.seen]),
     extra,

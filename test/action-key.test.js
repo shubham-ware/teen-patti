@@ -36,8 +36,13 @@ test('an action, turn or prompt change alters the key', () => {
   const k = actionKey(v);
   assert.notEqual(actionKey({ ...v, turnSeat: 2 }), k);
   assert.notEqual(actionKey({ ...v, me: { ...v.me, actions: { ...v.me.actions, raise: null } } }), k);
-  assert.notEqual(actionKey({ ...v, me: { ...v.me, friendlyPrompt: null } }), k);
   assert.notEqual(actionKey(v, { betPick: 2 }), k);
+});
+
+test('a friendly-show request coming or going leaves the bar alone (it has its own card)', () => {
+  const v = sampleView();
+  const k = actionKey(v);
+  assert.equal(actionKey({ ...v, me: { ...v.me, friendlyPrompt: null, actions: { ...v.me.actions, friendlyReply: false } } }), k);
 });
 
 test('a seat change the bar names or counts alters the key', () => {

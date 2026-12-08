@@ -333,12 +333,21 @@
   .wait-msg { text-align: center; font-size: .95rem; }
 }
 
-/* friendly show: the ask to the player still in, above their own buttons */
-.friendly-prompt {
-  flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
-  padding: 8px 10px; border: 1px solid #9b5cf6; border-radius: 12px; background: rgba(155, 92, 246, .16); color: var(--ink);
+/* friendly show: floats above the bottom area, outside the layout, so the betting buttons never move */
+.friendly-card {
+  position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%); z-index: 30;
+  width: min(440px, calc(100% - 24px)); display: grid; gap: 8px; padding: 10px 12px;
+  border: 1px solid #9b5cf6; border-radius: 14px; background: rgba(28, 16, 48, .94); box-shadow: var(--shadow); color: var(--ink);
 }
-.friendly-prompt > span { flex: 1 1 220px; font-size: .95rem; }
+.friendly-card[hidden] { display: none; }
+.friendly-card p { margin: 0; font-size: .95rem; text-align: center; }
+.friendly-card .sideshow-timer > div { background: #9b5cf6; }
+.friendly-btns { display: flex; gap: 12px; justify-content: center; }
+.friendly-btns[hidden] { display: none; }
+.friendly-btns .btn { flex: 1 1 0; max-width: 180px; }
+.spot.friendly-reveal .spot-cards { animation: friendly-glow 2.5s ease-out; border-radius: 8px; }
+@keyframes friendly-glow { 0%, 60% { box-shadow: 0 0 0 3px #9b5cf6, 0 0 22px 6px rgba(155, 92, 246, .7); } 100% { box-shadow: none; } }
+@media (prefers-reduced-motion: reduce) { .spot.friendly-reveal .spot-cards { animation-duration: .01s; } }
 .friendly-asks { flex-wrap: wrap; }
 @media (orientation: portrait) and (max-width: 820px) {
   .friendly-asks { grid-auto-flow: row; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }
