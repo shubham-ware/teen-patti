@@ -149,7 +149,7 @@ export class Table extends EventEmitter {
 
   proposeMode(userId, modeId) {
     const idx = this.seatOf(userId);
-    if (idx === null || this.seats[idx].sittingOut) fail('Sit in to ask for a mode change');
+    if (idx === null || this.seats[idx].sittingOut || this.seats[idx].leaving) fail('Sit in to ask for a mode change');
     if (!this.enabledModes.includes(modeId)) fail('That mode is not available');
     if (modeId === this.modeId) fail('That mode is already next');
     if (this.vote) fail('A vote is already running');

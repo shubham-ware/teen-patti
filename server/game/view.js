@@ -61,7 +61,7 @@ export function buildView(table, userId) {
   const mySeatEntry = mySeat !== null ? table.seats[mySeat] : null;
   const cooldown = userId == null ? 0 : table.cooldownLeft(userId);
   const modeRequest = {
-    allowed: !!mySeatEntry && !mySeatEntry.sittingOut && !v && cooldown === 0,
+    allowed: !!mySeatEntry && !mySeatEntry.sittingOut && !mySeatEntry.leaving && !v && cooldown === 0,
     cooldownEndsIn: cooldown > 0 ? cooldown : null,
   };
   const myVote = !v ? null : {

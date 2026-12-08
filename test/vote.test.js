@@ -170,3 +170,11 @@ test('a voter who voted yes and then stands is moved to no', () => {
   assert.equal(table.vote.no.has('u1'), true);
   assert.equal(table.vote.yes.size, 1);
 });
+
+test('a leaving player cannot ask for a mode vote', () => {
+  const { table } = voteSetup();
+  table.stand('u0'); // hand in play: flagged as leaving, still seated
+  assert.equal(buildView(table, 'u0').me.modeRequest.allowed, false);
+  assert.throws(() => table.proposeMode('u0', 'muflis'), /Sit in/);
+  assert.equal(table.vote, null);
+});
