@@ -59,3 +59,16 @@ test('default urls use the real URL.createObjectURL (a blob: URL, not the Riya f
   assert.match(u, /^blob:/);
   URL.revokeObjectURL(u);
 });
+
+test('tipSheetShouldClose: dealt in or my turn begins', async () => {
+  const { tipSheetShouldClose } = await import('../public/js/dealer-img.js');
+  const idle = { turnSeat: null, me: { seat: 1, inHand: false } };
+  const dealt = { turnSeat: 0, me: { seat: 1, inHand: true } };
+  const mine = { turnSeat: 1, me: { seat: 1, inHand: true } };
+  assert.equal(tipSheetShouldClose(idle, idle), false);
+  assert.equal(tipSheetShouldClose(idle, dealt), true);
+  assert.equal(tipSheetShouldClose(dealt, dealt), false);
+  assert.equal(tipSheetShouldClose(dealt, mine), true);
+  assert.equal(tipSheetShouldClose(mine, mine), false);
+  assert.equal(tipSheetShouldClose(null, idle), false);
+});

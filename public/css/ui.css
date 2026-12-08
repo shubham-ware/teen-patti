@@ -321,3 +321,7 @@ input { font: inherit; }
 .dealer-row .btn { padding: .45em .9em; font-size: .85rem; }
 .dealer-row .dealer-file { display: none; }
 .dealer-confirm { display: inline-flex; gap: 6px; align-items: center; }
+
+.dealer-thumb { display: inline-grid; gap: 3px; justify-items: center; }
+.dealer-thumb .btn { padding: .2em .5em; font-size: .7rem; }
+.dealer-row .not-ready { color: #f0a050; font-weight: 700; }

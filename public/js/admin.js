@@ -74,14 +74,28 @@ export function createAdmin({ send, getMe, images, getToken }) {
       </div>`;
     row.querySelector('.dealer-name').value = d.name;
     const thumbs = row.querySelector('.dealer-thumbs');
-    if (!d.levels) thumbs.innerHTML = '<small>No images yet: Riya\'s photo is used</small>';
-    for (let lv = 0; lv < d.levels; lv++) {
+        for (let lv = 0; lv < d.levels; lv++) {
       const img = document.createElement('img');
       img.alt = `${d.name} level ${lv}`;
       img.title = `Level ${lv}`;
       img.dataset.level = lv;
       images?.url({ id: d.id, builtin: false, versions: d.versions }, lv).then((u) => { img.src = u; });
-      thumbs.appendChild(img);
+      const cell = document.createElement('span');
+      cell.className = 'dealer-thumb';
+      const rep = document.createElement('button');
+      rep.type = 'button';
+      rep.className = 'btn btn-ghost replace';
+      rep.dataset.level = lv;
+      rep.textContent = 'Replace';
+      rep.addEventListener('click', () => pickFor(lv));
+      cell.append(img, rep);
+      thumbs.appendChild(cell);
+    }
+    if (!d.levels) {
+      const nr = document.createElement('small');
+      nr.className = 'not-ready';
+      nr.textContent = 'Not ready';
+      thumbs.appendChild(nr);
     }
     row.querySelector('.rename').addEventListener('click', () => dealerOp({ op: 'rename', id: d.id, name: row.querySelector('.dealer-name').value }));
     row.querySelector('.up').addEventListener('click', () => dealerOp({ op: 'move', id: d.id, dir: -1 }));
@@ -89,21 +103,27 @@ export function createAdmin({ send, getMe, images, getToken }) {
     row.querySelector('.rmlevel').disabled = !d.levels;
     row.querySelector('.rmlevel').addEventListener('click', () => dealerOp({ op: 'deleteLevel', id: d.id }));
     const file = row.querySelector('.dealer-file');
-    row.querySelector('.upload').addEventListener('click', () => file.click());
+    let target = d.levels; // the level the next file pick goes to: the next new one, or a replacement
+    const setBusy = (on) => row.querySelectorAll('.upload, .replace').forEach((b) => { b.disabled = on; });
+    function pickFor(level) { target = level; file.click(); }
+    row.querySelector('.upload').addEventListener('click', () => pickFor(d.levels));
     file.addEventListener('change', async () => {
       const f = file.files[0];
       file.value = '';
       if (!f) return;
+      setBusy(true);
       try {
-        const res = await fetch(`/api/admin/dealers/${d.id}/levels/${d.levels}`, {
+        const res = await fetch(`/api/admin/dealers/${d.id}/levels/${target}`, {
           method: 'POST', headers: { Authorization: `Bearer ${getToken()}`, 'content-type': f.type || 'application/octet-stream' }, body: f,
         });
         const body = await res.json().catch(() => ({}));
         if (!res.ok || body.error) { toast(body.error || 'Upload failed', 'err'); return; }
-        toast(`Level ${d.levels} uploaded for ${d.name}`);
+        toast(`Level ${target} ${target < d.levels ? 'replaced' : 'uploaded'} for ${d.name}`);
         refreshDealers();
       } catch {
         toast('Upload failed', 'err');
+      } finally {
+        setBusy(false);
       }
     });
     const slot = row.querySelector('.del-slot');

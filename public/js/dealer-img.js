@@ -41,3 +41,10 @@ export function createDealerImages({ getToken, fetchFn = (...a) => fetch(...a), 
     },
   };
 }
+
+/** Should an open tip sheet close for this view change? Yes when you are dealt in, or your turn comes, so it never covers the action bar. */
+export function tipSheetShouldClose(prev, v) {
+  const dealtIn = !!v.me.inHand && !prev?.me?.inHand;
+  const myTurn = v.me.seat != null && v.turnSeat === v.me.seat && !(prev && prev.turnSeat === prev.me?.seat && prev.me?.seat != null);
+  return dealtIn || myTurn;
+}

@@ -241,8 +241,9 @@
   position: absolute; left: 50%; top: 58%; transform: translateX(-50%); z-index: 12; pointer-events: none;
   width: max-content; max-width: 170px; padding: 5px 10px; border-radius: 12px; text-align: center;
   background: #fff8e6; color: #2b1606; font-size: .78rem; font-weight: 700; box-shadow: 0 4px 12px rgba(0,0,0,.5);
-  animation: pop .25s ease-out;
+  animation: bubble-in .25s ease-out;
 }
+@keyframes bubble-in { from { transform: translateX(-50%) scale(.7); opacity: 0; } }
 .dealer-bubble[hidden] { display: none; }
 @media (prefers-reduced-motion: reduce) { .dealer-photo.level-up { animation-duration: .01s; } .dealer-fade { transition-duration: .01s; } }
 .dealer-tag {
