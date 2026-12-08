@@ -96,6 +96,8 @@ function connect(token) {
     }
   });
   socket.on('disconnect', (reason) => {
+    // The server cut us off (e.g. our PIN was reset): reconnect once, so a dead session lands on the login screen.
+    if (reason === 'io server disconnect') { socket.connect(); return; }
     if (reason !== 'io client disconnect') toast('Connection lost — reconnecting…', 'err');
   });
   socket.on('state', (v) => {

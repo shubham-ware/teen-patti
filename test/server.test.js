@@ -130,7 +130,7 @@ test('admin-only actions; added chips show up in leaderboard and seat', async ()
   assert.equal((await post('/api/login', { username: 'Amit', pin: '4321' })).status, 200);
   assert.equal((await call(sa, 'admin:settings', { boot: 0 })).ok, false);
   assert.equal((await call(sa, 'admin:settings', { boot: 25 })).ok, true);
-  await until(() => sp.latest?.settings.boot === 25);
+  await until(() => sa.latest?.settings.boot === 25); // Amit's socket was logged out by the PIN reset
 });
 
 test('a hand interrupted by a restart leaves DB balances at their pre-hand values', async () => {

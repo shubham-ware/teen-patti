@@ -232,6 +232,8 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       if (!db.getUser(userId)) throw new Error('No such player');
       const { hash, salt } = hashPin(validatePin(pin));
       db.setPin(userId, hash, salt);
+      db.deleteSessionsForUser(userId); // the old PIN's logins end everywhere
+      io.in(`user:${userId}`).disconnectSockets(true);
     });
     on('admin:settings', (partial) => {
       requireAdmin(socket);
