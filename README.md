@@ -38,6 +38,11 @@ Use another port with `PORT=4000 npm start`. Data lives in `data/teenpatti.db`
 
 Keep it at **1 replica**: the table state lives in memory.
 
+A deploy doesn't cut a hand off: when Railway asks the old server to stop, it deals no new hand,
+lets the hand in play finish (up to ~2 minutes, `drainingSeconds` in `railway.json`), then exits. If
+the hand runs longer it is cancelled and everyone is told their chips are back to where they were.
+The health check is `/healthz`.
+
 ## Leaderboard and stats
 
 - **Period:** Today, This week (from Monday) or All time, on your device's clock. All time ranks by chips now; Today and This week rank by chips won or lost in that period (side-bets included).
@@ -54,13 +59,15 @@ Keep it at **1 replica**: the table state lives in memory.
 
 - Username + 4-digit PIN. **The first account created is the admin.**
 - Log in on as many devices as you like — they all show the same table and you can act from any of them.
+- 5 wrong PINs lock that username for 30 s; each further lockout doubles, up to 15 minutes.
 
 ## Admin panel
 
 Admins see a ⚙️ button (or open `/admin`):
 
 - **Add chips** to any player (also works mid-hand — it tops up their balance, not the pot)
-- Reset a forgotten PIN
+- Reset a forgotten PIN (logs that player out on every device)
+- **Resume table** — shown only if a finished hand couldn't be saved; the table pauses until it is saved
 - Make / remove admins
 - Table settings: boot, chaal limit, pot limit, turn timer, starting chips (apply from the next hand)
 
