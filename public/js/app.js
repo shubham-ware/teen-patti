@@ -2,6 +2,7 @@
 import { cardEl, fmt } from './cards.js';
 import { createTableView } from './table-view.js';
 import { createAdmin } from './admin.js';
+import { logLine } from './log-line.js';
 import { createStats } from './stats.js';
 import { toast } from './fx.js';
 import { sfx, unlock, isMuted, setMuted } from './sound.js';
@@ -222,27 +223,7 @@ function renderBoard() {
 }
 
 function addLog(e) {
-  const name = (seat) => view?.seats[seat]?.name ?? '?';
-  let html = null;
-  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  if (e.type === 'win') {
-    const who = e.winners.map((w) => `<b>${esc(w.name)}</b>`).join(' & ');
-    html = `${who} won <b>${fmt(e.pot)}</b>${e.handName ? ` with ${esc(e.handName)}` : ' (everyone else packed)'}`;
-  } else if (e.type === 'sideshowResult' && e.outcome === 'accepted') {
-    html = `Side-show ${esc(name(e.from))} vs ${esc(name(e.to))}: <b>${esc(name(e.loser))}</b> packed`;
-  } else if (e.type === 'friendlyResult' && e.outcome === 'accepted') {
-    html = `Friendly show: <b>${esc(name(e.to))}</b> showed ${esc(name(e.from))} their cards`;
-  } else if (e.type === 'sideBetResult') {
-    const won = e.bets.filter((b) => b.net > 0).map((b) => `${esc(b.name)} +${fmt(b.net)}`);
-    html = e.refunded
-      ? `Side pool ${fmt(e.pool)}: nobody backed the winner, all bets returned`
-      : `Side pool <b>${fmt(e.pool)}</b>: ${won.length ? won.join(', ') : 'no winners'}`;
-  } else if (e.type === 'sessionEnd') {
-    const n = e.net >= 0 ? `${fmt(e.net)} up` : `${fmt(-e.net)} down`;
-    html = `<b>${esc(e.name)}</b> left the table ${n} after ${e.hands} hand${e.hands === 1 ? '' : 's'}`;
-  } else if (e.type === 'handStart') {
-    html = `Hand #${e.number} — boot ${fmt(e.boot)}`;
-  }
+  const html = logLine(e, (seat) => view?.seats[seat]?.name ?? '?');
   if (!html) return;
   log.unshift({ html, win: e.type === 'win' });
   log.length = Math.min(log.length, 40);
