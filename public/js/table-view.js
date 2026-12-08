@@ -2,6 +2,7 @@ import { cardEl, setCard, chipEl, fmt } from './cards.js';
 import { evaluate } from './evaluate.js';
 import { flyCardBack, flyChips, confetti, banner, speed, toast, floatEmoji } from './fx.js';
 import { sfx } from './sound.js';
+import { actionKey } from './action-key.js';
 
 const SEATS = 10;
 const $ = (id) => document.getElementById(id);
@@ -30,6 +31,7 @@ export function createTableView({ send, getMe = () => null }) {
   let ringKey = '';
   let ssKey = '';
   let lastTick = 0;
+  let barKey = ''; // what the action bar last showed (see action-key.js)
   let betPick = 0; // side-bet amount picked by a spectator (index into the presets)
   const myCardEls = [0, 1, 2].map(() => cardEl('lg'));
   myCardEls.forEach((c) => myCardsEl.appendChild(c));
@@ -380,6 +382,9 @@ export function createTableView({ send, getMe = () => null }) {
   };
 
   function renderActions(v) {
+    const key = actionKey(v, { betPick, myChips: getMe()?.chips ?? 0 });
+    if (key === barKey) return; // nothing on the bar changed: leave the buttons alone
+    barKey = key;
     actionBar.innerHTML = '';
     const me = v.me;
     const a = me.actions;
