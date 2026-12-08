@@ -39,6 +39,7 @@ export class Table extends EventEmitter {
     this.resultEndsAt = null;
     this.timer = null; // countdown / result timer
     this.turnTimer = null;
+    this.paused = null; // null | 'saveFailed' | 'restarting': no new hand is dealt while set
   }
 
   // ---------- seating ----------
@@ -132,7 +133,21 @@ export class Table extends EventEmitter {
     return out;
   }
 
+  /** Stop (reason) or allow (null) new hands. A countdown is cancelled; a hand in play is left to finish. */
+  setPaused(reason) {
+    this.paused = reason ?? null;
+    if (this.paused && this.phase === 'countdown') {
+      this.clock.clearTimeout(this.timer);
+      this.timer = null;
+      this.countdownEndsAt = null;
+      this.phase = 'waiting';
+    }
+    this._maybeCountdown();
+    this._changed();
+  }
+
   _maybeCountdown() {
+    if (this.paused) return;
     if (this.phase === 'waiting' && this._eligibleSeats().length >= 2) {
       this.phase = 'countdown';
       this.countdownEndsAt = this.clock.now() + this.timing.countdown;

@@ -56,6 +56,7 @@ export function buildView(table, userId) {
   const friendlyFrom = friendlyFromEntry ? { to: Number(friendlyFromEntry[0]), endsAt: friendlyFromEntry[1].endsAt } : null;
   return {
     phase: table.phase,
+    paused: table.paused,
     handNumber: h?.number ?? table.handNumber,
     countdownEndsIn: remaining(table.countdownEndsAt, now),
     resultEndsIn: remaining(table.resultEndsAt, now),

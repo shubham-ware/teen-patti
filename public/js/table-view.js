@@ -553,7 +553,9 @@ export function createTableView({ send, getMe = () => null }) {
     if (!view) return;
     const v = view;
     let text = '';
-    if (v.phase === 'waiting') {
+    if (v.phase === 'waiting' && v.paused) {
+      text = v.paused === 'saveFailed' ? 'Table paused — the last hand couldn\'t be saved' : 'Server restarting after this hand';
+    } else if (v.phase === 'waiting') {
       const seated = v.seats.filter(Boolean).length;
       text = seated < 2 ? 'Waiting for players to sit down…' : 'Waiting for players with enough chips…';
     } else if (v.phase === 'countdown') {
