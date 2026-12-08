@@ -82,6 +82,23 @@ Admins see a ⚙️ button (or open `/admin`):
 - Hand ranking: Trail › Pure sequence › Sequence › Color › Pair › High card. A-K-Q is the top sequence, A-2-3 second.
 - 30 s turn timer; running out packs you. Two timed-out hands in a row → sitting out (tap "I'm back").
 
+### Game modes
+
+Change the mode from ☰ → **Change mode**. Four modes:
+
+- **Classic:** today's rules.
+- **Muflis:** lowest hand wins (the Classic order reversed).
+- **AK47:** every A, K, 4 and 7 is wild.
+- **Joker:** after the deal, one card is turned face up beside the pot; every card of that rank is wild.
+
+A wild card becomes whatever card makes the best hand, but the three cards of a hand are always all different. A wild-made hand ties with the same natural hand, and its name gets a "(wild)" suffix, e.g. "Trail (wild)".
+
+- **Vote:** any seated player who isn't sitting out or leaving can ask. The vote lasts 10 s and passes when more than half of the voters say yes, so exactly half fails. Voters are the seated players who aren't sitting out or leaving when it starts; the asker counts as yes and silence counts as no. It ends early once the result is certain. Only one vote runs at a time.
+- A passed vote applies from the next hand; the hand in play never changes.
+- A failed ask puts the asker on a 2-minute cooldown; a cancelled vote doesn't. A vote is cancelled if the asker leaves their seat; a voter who leaves counts as no.
+- **Admin:** "Modes on offer" controls which modes can be voted for. Classic is always on. Turning off the next hand's mode returns the table to Classic from the next hand; turning off a mode being voted on cancels the vote.
+- The "best hand" stat counts Classic hands only.
+
 ## Develop
 
 ```bash
