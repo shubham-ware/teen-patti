@@ -41,7 +41,7 @@ function compareEvals(ea, eb) {
 
 /**
  * Best Classic hand reachable when `isWild` cards may stand in for any of the
- * 52 cards not already in the hand (distinct cards only).
+ * 52 cards except those held by the hand's natural cards (a wild may stand for itself).
  */
 export function bestWithWilds(cards, isWild) {
   const wilds = cards.filter(isWild);
@@ -57,7 +57,7 @@ export function bestWithWilds(cards, isWild) {
     best = evaluate(SUITS.slice(0, 3).map((s) => ({ r, s })));
   } else {
     for (const sub of DECK) {
-      if (cards.some((c) => c.r === sub.r && c.s === sub.s)) continue;
+      if (naturals.some((c) => c.r === sub.r && c.s === sub.s)) continue;
       const cand = evaluate([...naturals, sub]);
       if (!best || compareEvals(cand, best) > 0) best = cand;
     }

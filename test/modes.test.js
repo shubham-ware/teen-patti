@@ -48,3 +48,12 @@ test('a wild-made hand ties the same natural hand', () => {
   const m = modeById('ak47');
   assert.equal(m.compare(h('4S QH QD'), h('QS QC QD'), AK), 0);
 });
+
+test('a wild card may stand for itself', () => {
+  const ak = (c) => [14, 13, 4, 7].includes(c.r);
+  assert.deepEqual(bestWithWilds(h('5D 4D 3D'), (c) => c.r === 5).key, [5]);
+  const m = modeById('ak47');
+  assert.deepEqual(bestWithWilds(h('AS 3S 2S'), ak).key, [15]); // natural A-2-3 pure sequence
+  assert.equal(m.compare(h('KH QH JH'), h('QH JH TH'), AK), 1);
+  assert.equal(modeById('joker').compare(h('5D 4D 3D'), h('4S 3S 2S'), { joker: { r: 5, s: 'H' } }), 1);
+});
