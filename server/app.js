@@ -121,11 +121,29 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
 
   table.on('change', broadcastState);
   table.on('event', (e) => io.emit('event', e));
-  table.on('handEnd', (r) => {
+  // A hand whose result couldn't be written: the table stays paused until an admin's Resume saves it.
+  let pendingSave = null;
+  const save = (r) => {
     try {
       db.applyHandResult(r);
+    } catch {
+      db.applyHandResult(r); // one retry; a second failure throws
+    }
+  };
+  table.on('handEnd', (r) => {
+    try {
+      save(r);
     } catch (e) {
-      console.error('[teen-patti] failed to save hand', e);
+      pendingSave = r;
+      console.error('[teen-patti] failed to save hand', e, JSON.stringify(r));
+      table.setPaused('saveFailed');
+      for (const id of online.keys()) {
+        if (db.getUser(id)?.isAdmin) {
+          io.to(`user:${id}`).emit('toast', {
+            text: `Couldn't save hand #${r.handNumber}: ${e.message}. Fix it, then press Resume in the admin panel.`,
+          });
+        }
+      }
     }
     broadcastLeaderboard();
   });
@@ -207,7 +225,17 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
           lastSeen: u.lastSeen, seated: table.seatOf(u.id) !== null, handsPlayed: u.handsPlayed, handsWon: u.handsWon,
         })),
         settings: db.getSettings(),
+        paused: table.paused,
       };
+    });
+    on('admin:resume', () => {
+      requireAdmin(socket);
+      if (pendingSave) {
+        db.applyHandResult(pendingSave); // still failing → throws, reply carries the error, table stays paused
+        pendingSave = null;
+        broadcastLeaderboard();
+      }
+      if (table.paused === 'saveFailed') table.setPaused(null);
     });
     on('admin:addChips', ({ userId, amount }) => {
       requireAdmin(socket);

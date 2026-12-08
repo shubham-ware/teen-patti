@@ -264,3 +264,8 @@ input { font: inherit; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .05s !important; }
 }
+
+/* admin: table paused after a failed save */
+.admin-paused { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 12px; margin-bottom: 12px; border: 1px solid #ff8a80; border-radius: 12px; background: rgba(255, 82, 82, .12); }
+.admin-paused[hidden] { display: none; }
+.admin-paused p { margin: 0; flex: 1 1 240px; }

@@ -8,9 +8,16 @@ export function createAdmin({ send, getMe }) {
   const list = $('admin-users');
   const form = $('admin-settings');
 
+  $('admin-resume').addEventListener('click', async () => {
+    const r = await send('admin:resume');
+    if (r.ok) toast('Table resumed');
+    refresh();
+  });
+
   async function refresh() {
     const r = await send('admin:users');
     if (!r.ok) return;
+    $('admin-paused').hidden = r.paused !== 'saveFailed';
     renderUsers(r.users);
     for (const [k, val] of Object.entries(r.settings)) if (form.elements[k]) form.elements[k].value = val;
   }

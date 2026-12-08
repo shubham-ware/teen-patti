@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { io as connect } from 'socket.io-client';
-import { start, call, until } from './server-helpers.js';
+import { start, call, until, seatAndDeal } from './server-helpers.js';
 
 test('resetting a PIN ends every session of that player', async () => {
   const { base, register, sock } = await start();
@@ -16,4 +16,34 @@ test('resetting a PIN ends every session of that player', async () => {
   assert.equal(err.message, 'unauthorized');
   again.close();
   assert.equal(admin.connected, true);
+});
+
+test('a hand that cannot be saved pauses the table; resume saves it and deals again', async () => {
+  const { app, register, sock } = await start();
+  const a = await sock((await register('Boss')).token); // registered first → admin
+  const b = await sock((await register('Riya')).token);
+  const real = app.db.applyHandResult;
+  let failing = true;
+  app.db.applyHandResult = (r) => { if (failing) throw new Error('disk full'); return real(r); };
+  await seatAndDeal([a, b]);
+  const toasts = [];
+  a.on('toast', (t) => toasts.push(t.text));
+  const mover = [a, b][a.latest.turnSeat]; // seats 0 and 1: whoever is to act packs
+  await call(mover, 'act', { type: 'pack', seq: mover.latest.seq });
+  await until(() => a.latest.paused === 'saveFailed' && a.latest.phase === 'waiting');
+  assert.ok(toasts.some((t) => /disk full/.test(t)));
+  assert.equal((await call(a, 'admin:users')).paused, 'saveFailed');
+  assert.equal((await call(a, 'admin:resume')).ok, false); // still failing → stays paused
+  assert.equal(a.latest.paused, 'saveFailed');
+  failing = false;
+  assert.equal((await call(a, 'admin:resume')).ok, true);
+  await until(() => a.latest.phase === 'playing');
+  assert.equal(app.db.maxHandId(), 1);
+});
+
+test('a non-admin cannot resume', async () => {
+  const { register, sock } = await start();
+  await register('Boss');
+  const b = await sock((await register('Riya')).token);
+  assert.equal((await call(b, 'admin:resume')).ok, false);
 });
