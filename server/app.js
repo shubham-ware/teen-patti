@@ -26,7 +26,9 @@ const REACT_GAP_MS = 1000; // per user: at most one reaction a second
 export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, host = '0.0.0.0', timing } = {}) {
   const db = openDb(dbPath);
   const table = new Table({ settings: db.getSettings(), handNumber: db.maxHandId(), timing, modeId: db.getTableMode(), enabledModes: db.getEnabledModes() });
-  table.on('modeId', (id) => db.setTableMode(id));
+  table.on('modeId', (id) => {
+    try { db.setTableMode(id); } catch (err) { console.error('could not save the table mode', err); }
+  });
   const lockout = createLockout(); // wrong PINs, per username
   const lastReaction = new Map(); // userId -> time of their last reaction
 

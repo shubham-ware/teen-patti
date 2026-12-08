@@ -131,7 +131,7 @@ test('disabling the voted mode cancels the vote; disabling the next mode falls b
   assert.equal(table.modeId, 'classic');
   assert.deepEqual(persisted, ['classic']);
   const changed = events.find((e) => e.type === 'modeChanged');
-  assert.deepEqual(changed, { type: 'modeChanged', modeId: 'classic', reason: 'disabled' });
+  assert.deepEqual(changed, { type: 'modeChanged', modeId: 'classic', modeName: 'Classic', reason: 'disabled' });
 });
 
 test('view: spectators see the vote but cannot vote', () => {
@@ -177,4 +177,46 @@ test('a leaving player cannot ask for a mode vote', () => {
   assert.equal(buildView(table, 'u0').me.modeRequest.allowed, false);
   assert.throws(() => table.proposeMode('u0', 'muflis'), /Sit in/);
   assert.equal(table.vote, null);
+});
+
+test('result events carry stayName; modeChanged carries modeName', () => {
+  const { table, results, events } = voteSetup();
+  table.proposeMode('u0', 'muflis');
+  table.voteMode('u1', false);
+  table.voteMode('u2', false);
+  assert.equal(results[0].outcome, 'failed');
+  assert.equal(results[0].stayName, 'Classic');
+  table.voteCooldowns.clear();
+  table.proposeMode('u0', 'muflis');
+  table.voteMode('u1', true);
+  table.voteMode('u2', true);
+  assert.equal(results[1].outcome, 'passed');
+  assert.equal(results[1].stayName, 'Muflis');
+  table.setEnabledModes(['ak47']);
+  assert.deepEqual(events.filter((e) => e.type === 'modeChanged').map((e) => [e.modeId, e.modeName]), [['classic', 'Classic']]);
+});
+
+test('a throwing persistence listener still announces the result and clears the vote', () => {
+  const { table, results } = voteSetup();
+  table.on('modeId', () => { throw new Error('db down'); });
+  table.proposeMode('u0', 'muflis');
+  table.voteMode('u1', true);
+  assert.throws(() => table.voteMode('u2', true), /db down/);
+  assert.equal(results.length, 1);
+  assert.equal(results[0].outcome, 'passed');
+  assert.equal(table.vote, null);
+  assert.equal(table.modeId, 'muflis');
+});
+
+test('a throwing listener on admin disable still emits modeChanged', () => {
+  const { table, events } = voteSetup();
+  table.modeId = 'muflis';
+  table.on('modeId', () => { throw new Error('db down'); });
+  assert.throws(() => table.setEnabledModes(['ak47']), /db down/);
+  assert.equal(events.filter((e) => e.type === 'modeChanged').length, 1);
+});
+
+test('constructor falls back to classic when the stored mode is not enabled', () => {
+  const { table } = setup(2, { modeId: 'muflis', enabledModes: ['ak47'] });
+  assert.equal(table.modeId, 'classic');
 });

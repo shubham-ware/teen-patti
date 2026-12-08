@@ -1,6 +1,5 @@
 import { fmt } from './cards.js';
 
-const MODE_NAMES = { classic: 'Classic', muflis: 'Muflis', ak47: 'AK47', joker: 'Joker' };
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 /** The hand-log line for a table event (HTML, names escaped), or null if it isn't logged. name(seat) gives a seat's name. */
@@ -36,10 +35,10 @@ export function logLine(e, name) {
       return `${esc(e.byName)} asks to play <b>${esc(e.modeName)}</b>`;
     case 'modeVoteResult':
       if (e.outcome === 'passed') return `Vote passed (${e.yes}–${e.no}): <b>${esc(e.modeName)}</b> from the next hand`;
-      if (e.outcome === 'failed') return `Vote failed (${e.yes}–${e.no}): mode stays`;
+      if (e.outcome === 'failed') return `Vote failed (${e.yes}–${e.no}): mode stays <b>${esc(e.stayName)}</b>`;
       return 'Vote cancelled';
     case 'modeChanged':
-      return `The admin turned that mode off: <b>${esc(MODE_NAMES[e.modeId] ?? e.modeId)}</b> from the next hand`;
+      return `The admin turned that mode off: <b>${esc(e.modeName ?? e.modeId)}</b> from the next hand`;
     default:
       return null;
   }

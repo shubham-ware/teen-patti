@@ -648,6 +648,14 @@ export function createTableView({ send, getMe = () => null }) {
   function onEvent(e) {
     if (!view) return;
     switch (e.type) {
+      case 'modeVoteResult':
+        if (e.outcome === 'passed') toast(`${e.modeName} from the next hand`);
+        else if (e.outcome === 'failed') toast(`Mode stays ${e.stayName}`);
+        else toast('Vote cancelled');
+        break;
+      case 'modeChanged':
+        toast(`The admin turned that mode off: ${e.modeName ?? e.modeId} from the next hand`);
+        break;
       case 'handStart':
         dealer = e.dealer;
         document.getElementById('banner').hidden = true;

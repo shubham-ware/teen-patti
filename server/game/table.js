@@ -28,6 +28,7 @@ export class Table extends EventEmitter {
   constructor({ settings, clock = realClock, deckFn = () => shuffle(createDeck()), handNumber = 0, timing = {}, modeId = 'classic', enabledModes = MODES.map((m) => m.id) }) {
     super();
     this.enabledModes = [...new Set([...enabledModes, 'classic'])];
+    if (!this.enabledModes.includes(modeId)) modeId = 'classic';
     this.vote = null; // live vote to change the mode, see proposeMode
     this.voteTimer = null;
     this.voteCooldowns = new Map(); // userId -> when they may ask again
@@ -137,8 +138,10 @@ export class Table extends EventEmitter {
     if (this.vote && !this.enabledModes.includes(this.vote.modeId)) this._endVote('cancelled');
     if (!this.enabledModes.includes(this.modeId)) {
       this.modeId = 'classic';
-      this._emit({ type: 'modeChanged', modeId: 'classic', reason: 'disabled' });
-      this.emit('modeId', 'classic');
+      this._emit({ type: 'modeChanged', modeId: 'classic', modeName: modeById('classic').name, reason: 'disabled' });
+      this._changed();
+      this.emit('modeId', 'classic'); // persistence last: a throwing listener must not leave clients stale
+      return;
     }
     this._changed();
   }
@@ -201,12 +204,15 @@ export class Table extends EventEmitter {
     this.vote = null;
     if (outcome === 'passed') {
       this.modeId = v.modeId;
-      this.emit('modeId', v.modeId);
     } else if (outcome === 'failed') {
       this.voteCooldowns.set(v.by, this.clock.now() + VOTE_COOLDOWN_MS);
     }
-    this._emit({ type: 'modeVoteResult', outcome, modeId: v.modeId, modeName: modeById(v.modeId).name, yes: v.yes.size, no: v.no.size });
+    this._emit({
+      type: 'modeVoteResult', outcome, modeId: v.modeId, modeName: modeById(v.modeId).name,
+      stayName: modeById(this.modeId).name, yes: v.yes.size, no: v.no.size,
+    });
     this._changed();
+    if (outcome === 'passed') this.emit('modeId', v.modeId); // persistence last
   }
 
   // ---------- hand lifecycle ----------

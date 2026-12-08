@@ -47,3 +47,16 @@ test('handEnd summary and handStart carry the mode', () => {
   assert.equal(ends[0].summary.mode, 'classic');
   assert.deepEqual(find(events, 'handStart').mode, { id: 'classic', name: 'Classic' });
 });
+
+test('a vote passed mid-hand: the show uses the old mode, the next hand the new one', () => {
+  const { table, clock, act, events } = setup(2, { hands: { 0: 'AS AH AD', 1: '5S 3H 2D' } });
+  table.proposeMode('u0', 'muflis');
+  table.voteMode('u1', true);
+  assert.equal(table.modeId, 'muflis');
+  act(turnSeat(table), 'show');
+  assert.deepEqual(find(events, 'win').winners.map((w) => w.seat), [0]);
+  clock.advance(60000);
+  const starts = events.filter((e) => e.type === 'handStart');
+  assert.equal(starts[0].mode.id, 'classic');
+  assert.equal(starts[1].mode.id, 'muflis');
+});
