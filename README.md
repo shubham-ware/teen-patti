@@ -99,6 +99,18 @@ A wild card becomes whatever card makes the best hand, but the three cards of a 
 - **Admin:** "Modes on offer" controls which modes can be voted for. Classic is always on. Turning off the next hand's mode returns the table to Classic from the next hand; turning off a mode being voted on cancels the vote.
 - The "best hand" stat counts Classic hands only.
 
+## Dealers
+
+The table shares one dealer, who works a shift of `dealerShiftHands` hands (default 10). She changes only between hands, just before the next deal, with a "<name> takes over the table" banner. In the admin panel's Dealers section, **Pick next** chooses who takes the next shift, and **Change now** switches at the end of the hand in play (or straight away if no hand is on).
+
+**Tipping:** tap the dealer, or use ☰ → **Tip the dealer**. Amounts are 10, 50 or 100. You can tip while seated and between hands, or after you pack or while sitting out, but not during a live hand or while your last hand is still being saved. Each player can tip once every 3 seconds, and never more than their chips. Tipped chips leave the game (recorded as a `tip`, shown as a loss).
+
+**Tips never change the cards, the shuffle or the odds.**
+
+**Levels:** every `dealerLevelTips` chips (default 100) tipped during a shift raises her a level, up to the number of images she has. A level never drops during a shift, and resets to 0 when the next shift starts. ☰ → **Show dealer levels** lets you see her level pictures; it is off by default and remembered on that device. With it off you always see level 0, though the level number still shows.
+
+**Images:** the admin creates dealers and uploads one image per level, in order, starting at level 0. Images can be replaced. Upload JPEG, PNG or WebP up to 2 MB (the server checks the real file type); 4:5 at 592×756 or larger works best. Images are stored on the Railway volume in a `dealers` folder (or `data/dealers` locally; `DEALERS_DIR` overrides this). They are never in git, and only signed-in players can load them. Riya, the built-in dealer, fills in whenever no uploaded dealer has a level-0 image.
+
 ## Develop
 
 ```bash
