@@ -6,7 +6,9 @@ import { Server } from 'socket.io';
 import { openDb } from './db.js';
 import { register, login, hashPin, validatePin, publicUser } from './auth.js';
 import { Table } from './game/table.js';
+import { MODES } from './game/modes.js';
 import { buildView } from './game/view.js';
+import { createLockout, formatWait } from './lockout.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 // Server modules that the browser also uses (no Node APIs inside).
@@ -18,15 +20,16 @@ const MIME = {
 const SETTING_RANGES = {
   boot: [1, 100000], chaalLimitX: [2, 4096], potLimitX: [4, 1000000], turnSeconds: [10, 120], startingChips: [0, 1000000000],
 };
-const MAX_FAILS = 5;
 export const REACTIONS = ['👍', '😂', '😱', '🔥'];
 const REACT_GAP_MS = 1000; // per user: at most one reaction a second
-const LOCKOUT_MS = 30000;
 
 export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, host = '0.0.0.0', timing } = {}) {
   const db = openDb(dbPath);
-  const table = new Table({ settings: db.getSettings(), handNumber: db.maxHandId(), timing });
-  const fails = new Map(); // ip -> {count, until}
+  const table = new Table({ settings: db.getSettings(), handNumber: db.maxHandId(), timing, modeId: db.getTableMode(), enabledModes: db.getEnabledModes() });
+  table.on('modeId', (id) => {
+    try { db.setTableMode(id); } catch (err) { console.error('could not save the table mode', err); }
+  });
+  const lockout = createLockout(); // wrong PINs, per username
   const lastReaction = new Map(); // userId -> time of their last reaction
 
   // ---------- HTTP ----------
@@ -45,24 +48,24 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
   });
 
   async function api(req, res, path) {
-    const ip = req.socket.remoteAddress;
     let body;
     try { body = await readBody(req); } catch (e) { return json(res, 400, { error: e.message }); }
     if (path === '/api/logout') {
       if (typeof body.token === 'string') db.deleteSession(body.token);
       return json(res, 200, { ok: true });
     }
-    const f = fails.get(ip);
-    if (f && f.until > Date.now()) return json(res, 429, { error: 'Too many attempts — wait 30 seconds' });
+    const isLogin = path === '/api/login';
+    const wait = isLogin ? lockout.waitMs(body.username) : 0;
+    if (wait > 0) return json(res, 429, { error: `Too many attempts — wait ${formatWait(wait)}` });
     try {
-      const out = path === '/api/register' ? register(db, body.username, body.pin) : login(db, body.username, body.pin);
-      fails.delete(ip);
+      const out = isLogin ? login(db, body.username, body.pin) : register(db, body.username, body.pin);
+      if (isLogin) lockout.succeed(body.username);
       broadcastLeaderboard();
       return json(res, 200, out);
     } catch (e) {
-      if (path === '/api/login') {
-        const n = (f?.count ?? 0) + 1;
-        fails.set(ip, { count: n >= MAX_FAILS ? 0 : n, until: n >= MAX_FAILS ? Date.now() + LOCKOUT_MS : 0 });
+      if (isLogin) {
+        // Only real accounts have a PIN to guess; tracking made-up names would let anyone grow this list.
+        if (db.getUserByName(String(body.username ?? '').trim())) lockout.fail(body.username);
         return json(res, 401, { error: e.message });
       }
       return json(res, 400, { error: e.message });
@@ -85,8 +88,13 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     }
   }
 
+  let draining = false; // set once a restart is on its way: health check turns 503
   const server = http.createServer((req, res) => {
     const path = new URL(req.url, 'http://x').pathname;
+    if (path === '/healthz') {
+      res.writeHead(draining ? 503 : 200, { 'content-type': 'text/plain' });
+      return res.end(draining ? 'draining' : 'ok');
+    }
     if (req.method === 'POST' && ['/api/register', '/api/login', '/api/logout'].includes(path)) return api(req, res, path);
     if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, path);
     res.writeHead(405);
@@ -123,11 +131,29 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
 
   table.on('change', broadcastState);
   table.on('event', (e) => io.emit('event', e));
-  table.on('handEnd', (r) => {
+  // A hand whose result couldn't be written: the table stays paused until an admin's Resume saves it.
+  let pendingSave = null;
+  const save = (r) => {
     try {
       db.applyHandResult(r);
+    } catch {
+      db.applyHandResult(r); // one retry; a second failure throws
+    }
+  };
+  table.on('handEnd', (r) => {
+    try {
+      save(r);
     } catch (e) {
-      console.error('[teen-patti] failed to save hand', e);
+      pendingSave = r;
+      console.error('[teen-patti] failed to save hand', e, JSON.stringify(r));
+      table.setPaused('saveFailed');
+      for (const id of online.keys()) {
+        if (db.getUser(id)?.isAdmin) {
+          io.to(`user:${id}`).emit('toast', {
+            text: `Couldn't save hand #${r.handNumber}: ${e.message}. Fix it, then press Resume in the admin panel.`,
+          });
+        }
+      }
     }
     broadcastLeaderboard();
   });
@@ -168,6 +194,10 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     });
 
     on('sit', ({ seat }) => {
+      // Their saved balance doesn't include the unsaved hand yet: seating them now would make it diverge.
+      if (pendingSave && (id in pendingSave.deltas || id in (pendingSave.sideDeltas ?? {}))) {
+        throw new Error('The table is paused — you can sit down once the admin resumes it');
+      }
       const u = db.getUser(id);
       table.sit(id, u.username, u.chips, seat ?? undefined);
     });
@@ -201,6 +231,9 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       io.emit('event', { type: 'reaction', seat, emoji });
     });
 
+    on('mode:propose', ({ modeId }) => table.proposeMode(id, modeId));
+    on('mode:vote', ({ yes }) => table.voteMode(id, !!yes));
+
     on('admin:users', () => {
       requireAdmin(socket);
       return {
@@ -209,7 +242,18 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
           lastSeen: u.lastSeen, seated: table.seatOf(u.id) !== null, handsPlayed: u.handsPlayed, handsWon: u.handsWon,
         })),
         settings: db.getSettings(),
+        paused: table.paused,
+        modes: MODES.map((m) => ({ id: m.id, name: m.name, enabled: table.enabledModes.includes(m.id) })),
       };
+    });
+    on('admin:resume', () => {
+      requireAdmin(socket);
+      if (pendingSave) {
+        db.applyHandResult(pendingSave); // still failing → throws, reply carries the error, table stays paused
+        pendingSave = null;
+        broadcastLeaderboard();
+      }
+      if (table.paused === 'saveFailed') table.setPaused(null);
     });
     on('admin:addChips', ({ userId, amount }) => {
       requireAdmin(socket);
@@ -234,6 +278,8 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       if (!db.getUser(userId)) throw new Error('No such player');
       const { hash, salt } = hashPin(validatePin(pin));
       db.setPin(userId, hash, salt);
+      db.deleteSessionsForUser(userId); // the old PIN's logins end everywhere
+      io.in(`user:${userId}`).disconnectSockets(true);
     });
     on('admin:settings', (partial) => {
       requireAdmin(socket);
@@ -244,6 +290,16 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       const settings = db.setSettings(clean);
       table.updateSettings(settings);
       return { settings };
+    });
+    on('admin:modes', ({ enabled }) => {
+      requireAdmin(socket);
+      if (!Array.isArray(enabled) || !enabled.every((m) => typeof m === 'string')) throw new Error('Modes must be a list of mode ids');
+      const known = MODES.map((m) => m.id);
+      if (!enabled.every((m) => known.includes(m))) throw new Error('Unknown mode');
+      const ids = known.filter((m) => m === 'classic' || enabled.includes(m));
+      db.setEnabledModes(ids);
+      table.setEnabledModes(ids); // a fallback to Classic is persisted by the 'modeId' listener
+      return { enabled: ids };
     });
     on('admin:setAdmin', ({ userId, value }) => {
       requireAdmin(socket);
@@ -271,6 +327,28 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
   return {
     server, io, db, table,
     port: server.address().port,
+    /**
+     * Before a restart: deal no new hand and let the one in play finish, for up to maxMs.
+     * Resolves {cancelled} — true when a hand was still in play (it is voided: chips are only saved at hand end).
+     */
+    drain({ maxMs }) {
+      draining = true;
+      table.setPaused('restarting');
+      io.emit('toast', { text: 'Server restarting after this hand' });
+      return new Promise((resolve) => {
+        const finish = (cancelled) => {
+          table.off('change', check);
+          clearTimeout(timer);
+          if (cancelled) io.emit('toast', { text: 'Server restarting — the hand in progress is cancelled, chips are back to where they were' });
+          if (pendingSave) console.error('[teen-patti] UNSAVED HAND', JSON.stringify(pendingSave));
+          resolve({ cancelled });
+        };
+        const check = () => { if (table.phase !== 'playing') finish(false); };
+        const timer = setTimeout(() => finish(true), maxMs);
+        table.on('change', check);
+        check();
+      });
+    },
     async close() {
       if (closed) return;
       closed = true;

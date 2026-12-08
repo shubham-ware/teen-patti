@@ -38,6 +38,11 @@ Use another port with `PORT=4000 npm start`. Data lives in `data/teenpatti.db`
 
 Keep it at **1 replica**: the table state lives in memory.
 
+A deploy doesn't cut a hand off: when Railway asks the old server to stop, it deals no new hand,
+lets the hand in play finish (up to ~2 minutes, `drainingSeconds` in `railway.json`), then exits. If
+the hand runs longer it is cancelled and everyone is told their chips are back to where they were.
+The health check is `/healthz`.
+
 ## Leaderboard and stats
 
 - **Period:** Today, This week (from Monday) or All time, on your device's clock. All time ranks by chips now; Today and This week rank by chips won or lost in that period (side-bets included).
@@ -54,13 +59,15 @@ Keep it at **1 replica**: the table state lives in memory.
 
 - Username + 4-digit PIN. **The first account created is the admin.**
 - Log in on as many devices as you like — they all show the same table and you can act from any of them.
+- 5 wrong PINs lock that username for 30 s; each further lockout doubles, up to 15 minutes.
 
 ## Admin panel
 
 Admins see a ⚙️ button (or open `/admin`):
 
 - **Add chips** to any player (also works mid-hand — it tops up their balance, not the pot)
-- Reset a forgotten PIN
+- Reset a forgotten PIN (logs that player out on every device)
+- **Resume table** — shown only if a finished hand couldn't be saved; the table pauses until it is saved
 - Make / remove admins
 - Table settings: boot, chaal limit, pot limit, turn timer, starting chips (apply from the next hand)
 
@@ -74,6 +81,23 @@ Admins see a ⚙️ button (or open `/admin`):
 - Chaal limit (default 128× boot) stops raises; pot limit (default 1024× boot) forces a showdown among everyone left, ties split the pot.
 - Hand ranking: Trail › Pure sequence › Sequence › Color › Pair › High card. A-K-Q is the top sequence, A-2-3 second.
 - 30 s turn timer; running out packs you. Two timed-out hands in a row → sitting out (tap "I'm back").
+
+### Game modes
+
+Change the mode from ☰ → **Change mode**. Four modes:
+
+- **Classic:** today's rules.
+- **Muflis:** lowest hand wins (the Classic order reversed).
+- **AK47:** every A, K, 4 and 7 is wild.
+- **Joker:** after the deal, one card is turned face up beside the pot; every card of that rank is wild.
+
+A wild card becomes whatever card makes the best hand, but the three cards of a hand are always all different. A wild-made hand ties with the same natural hand, and its name gets a "(wild)" suffix, e.g. "Trail (wild)".
+
+- **Vote:** any seated player who isn't sitting out or leaving can ask. The vote lasts 10 s and passes when more than half of the voters say yes, so exactly half fails. Voters are the seated players who aren't sitting out or leaving when it starts; the asker counts as yes and silence counts as no. It ends early once the result is certain. Only one vote runs at a time.
+- A passed vote applies from the next hand; the hand in play never changes.
+- A failed ask puts the asker on a 2-minute cooldown; a cancelled vote doesn't. A vote is cancelled if the asker leaves their seat; a voter who leaves counts as no.
+- **Admin:** "Modes on offer" controls which modes can be voted for. Classic is always on. Turning off the next hand's mode returns the table to Classic from the next hand; turning off a mode being voted on cancels the vote.
+- The "best hand" stat counts Classic hands only.
 
 ## Develop
 

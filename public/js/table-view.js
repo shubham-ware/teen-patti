@@ -1,7 +1,8 @@
 import { cardEl, setCard, chipEl, fmt } from './cards.js';
-import { evaluate } from './evaluate.js';
 import { flyCardBack, flyChips, confetti, banner, speed, toast, floatEmoji } from './fx.js';
 import { sfx } from './sound.js';
+import { actionKey } from './action-key.js';
+import { badgeLines } from './mode-text.js';
 
 const SEATS = 10;
 const $ = (id) => document.getElementById(id);
@@ -30,6 +31,7 @@ export function createTableView({ send, getMe = () => null }) {
   let ringKey = '';
   let ssKey = '';
   let lastTick = 0;
+  let barKey = ''; // what the action bar last showed (see action-key.js)
   let betPick = 0; // side-bet amount picked by a spectator (index into the presets)
   const myCardEls = [0, 1, 2].map(() => cardEl('lg'));
   myCardEls.forEach((c) => myCardsEl.appendChild(c));
@@ -206,6 +208,7 @@ export function createTableView({ send, getMe = () => null }) {
     }, speed(1500));
   }
 
+  const isWild = (card) => !!card && !!view?.wildRanks?.includes(card.r);
   const avatarOf = (i) => seatEls[i]?.querySelector('.avatar');
   const nameOf = (i) => view?.seats[i]?.name ?? 'Someone';
   const elapsed = () => performance.now() - receivedAt;
@@ -224,9 +227,12 @@ export function createTableView({ send, getMe = () => null }) {
 
     for (let i = 0; i < SEATS; i++) renderSeat(i, v.seats[i], winners, dealing, reveals);
     renderPot(v);
+    renderMode(v);
     renderMyHand(v, dealing);
     renderActions(v);
     renderSideshow(v);
+    renderFriendly(v);
+    renderVote(v);
     updateStatus();
   }
 
@@ -313,10 +319,10 @@ export function createTableView({ send, getMe = () => null }) {
     spot.classList.toggle('revealed', !!shown);
     el.classList.toggle('shown', !!shown);
     [...cardsBox.children].forEach((c, k) => {
-      setCard(c, shown ? shown[k] : null);
+      setCard(c, shown ? shown[k] : null, true, !!shown && isWild(shown[k]));
       c.classList.toggle('win', !!shown && v.phase === 'result' && winners.has(i));
     });
-    spot.querySelector('.spot-hand').textContent = shown && (reveals[i] || !isMe) ? evaluate(shown).name : '';
+    spot.querySelector('.spot-hand').textContent = shown && (reveals[i] || !isMe) ? (s.hand?.name ?? '') : '';
     const bet = spot.querySelector('.spot-bet');
     bet.innerHTML = '';
     if (s.contributed > 0) {
@@ -353,14 +359,34 @@ export function createTableView({ send, getMe = () => null }) {
       : `Boot ${fmt(v.settings.boot)}`;
   }
 
+  // ---------- mode badge + joker ----------
+  const lowerFirst = (s) => (s ? s[0].toLowerCase() + s.slice(1) : '');
+  const jokerCard = cardEl('sm');
+  jokerCard.classList.add('joker-face');
+  $('joker-card').appendChild(jokerCard);
+
+  function renderMode(v) {
+    const badge = $('mode-badge');
+    badge.hidden = !v.mode;
+    if (v.mode) {
+      const lines = badgeLines(v);
+      $('mode-text').textContent = lines.text;
+      const next = $('mode-next');
+      next.hidden = !lines.next;
+      next.textContent = lines.next ?? '';
+    }
+    $('joker-card').hidden = !v.joker;
+    setCard(jokerCard, v.joker ?? null, false, !!v.joker);
+  }
+
   function renderMyHand(v, dealing) {
     const me = v.me;
     myCardsEl.hidden = !me.inHand || dealing;
     myCardsEl.classList.toggle('packed', me.packed);
     myCardsEl.classList.toggle('can-see', !!me.actions.see);
     myCardsEl.title = me.actions.see ? 'Tap to see your cards' : '';
-    myCardEls.forEach((c, k) => setCard(c, me.cards ? me.cards[k] : null));
-    $('my-hand-name').textContent = me.inHand && me.cards ? evaluate(me.cards).name : (me.inHand && !me.packed ? 'Playing blind' : '');
+    myCardEls.forEach((c, k) => setCard(c, me.cards ? me.cards[k] : null, true, !!me.cards && isWild(me.cards[k])));
+    $('my-hand-name').textContent = me.inHand && me.cards ? (me.hand?.name ?? '') : (me.inHand && !me.packed ? 'Playing blind' : '');
   }
 
   function btn(label, sub, cls, onClick, enabled = true) {
@@ -380,6 +406,9 @@ export function createTableView({ send, getMe = () => null }) {
   };
 
   function renderActions(v) {
+    const key = actionKey(v, { betPick, myChips: getMe()?.chips ?? 0 });
+    if (key === barKey) return; // nothing on the bar changed: leave the buttons alone
+    barKey = key;
     actionBar.innerHTML = '';
     const me = v.me;
     const a = me.actions;
@@ -404,7 +433,7 @@ export function createTableView({ send, getMe = () => null }) {
     if (me.packed) {
       const targets = v.phase === 'playing' ? (a.friendly ?? []) : [];
       if (v.phase === 'playing' && me.friendlyWaiting) {
-        actionBar.appendChild(msg(`Waiting for ${me.friendlyWaiting.toName} to answer your friendly show…`));
+        actionBar.appendChild(msg('You packed')); // the floating card above shows the wait
       } else if (targets.length) {
         actionBar.appendChild(msg('You packed. Friendly show: ask a player to show you their cards'));
         const asks = row('act-sec friendly-asks');
@@ -418,7 +447,6 @@ export function createTableView({ send, getMe = () => null }) {
       return;
     }
     if (v.phase !== 'playing') return;
-    if (me.friendlyPrompt) actionBar.appendChild(friendlyPrompt(me.friendlyPrompt));
     const myTurn = v.turnSeat === me.seat && !v.sideshow;
     if (myTurn) {
       const flag = document.createElement('div');
@@ -493,18 +521,56 @@ export function createTableView({ send, getMe = () => null }) {
     actionBar.appendChild(box);
   }
 
-  /** "X asks to see your cards" with Deny / Show. Doesn't block the action buttons below it. */
-  function friendlyPrompt(p) {
-    const box = document.createElement('div');
-    box.className = 'friendly-prompt';
-    const text = document.createElement('span');
-    text.textContent = `${p.fromName} (packed) asks to see your cards. Only they will see them.`;
-    box.append(
-      text,
-      btn('Deny', '', 'btn-ghost', () => send('friendlyReply', { accept: false })),
-      btn('Show', 'to them', 'btn-gold', () => send('friendlyReply', { accept: true })),
-    );
-    return box;
+  // ---------- friendly show: a floating card, so it never moves the betting buttons ----------
+  const fsCard = $('friendly-card');
+  let fsKey = '';
+  $('fs-deny').addEventListener('click', () => send('friendlyReply', { accept: false }));
+  $('fs-show').addEventListener('click', () => send('friendlyReply', { accept: true }));
+
+  function renderFriendly(v) {
+    const me = v.me;
+    const playing = v.phase === 'playing';
+    const ask = playing ? me.friendlyPrompt : null; // someone asked me
+    const wait = playing && !ask ? me.friendlyWaiting : null; // I asked someone
+    fsCard.hidden = !ask && !wait;
+    if (fsCard.hidden) { fsKey = ''; return; }
+    const key = ask ? `${v.handNumber}:${ask.fromSeat}>${me.seat}` : `${v.handNumber}:${me.seat}>${wait.toSeat}`;
+    if (key === fsKey) return;
+    fsKey = key;
+    $('friendly-text').textContent = ask
+      ? `${ask.fromName} (packed) asks to see your cards. Only they will see them.`
+      : `Friendly show: waiting for ${wait.toName} to answer…`;
+    $('friendly-btns').hidden = !ask;
+    const bar = $('friendly-bar');
+    bar.getAnimations().forEach((x) => x.cancel());
+    bar.animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], { duration: (ask ?? wait).endsIn ?? 15000, fill: 'forwards' });
+  }
+
+  // ---------- mode vote: floats like the friendly-show card, never inside the action bar ----------
+  const voteCard = $('vote-card');
+  let voteKey = '';
+  let voteEnds = 0;
+  $('vote-yes').addEventListener('click', () => send('mode:vote', { yes: true }));
+  $('vote-no').addEventListener('click', () => send('mode:vote', { yes: false }));
+
+  function renderVote(v) {
+    const vote = v.vote;
+    voteCard.hidden = !vote;
+    if (!vote) { voteKey = ''; voteEnds = 0; voteCard.style.bottom = ''; return; }
+    const blurb = v.modes?.find((m) => m.id === vote.modeId)?.blurb;
+    $('vote-text').textContent = `${vote.byName} wants ${vote.modeName}${blurb ? ` — ${lowerFirst(blurb)}` : ''}`;
+    $('vote-tally').textContent = `Yes ${vote.yes} · No ${vote.no} of ${vote.eligible}`;
+    $('vote-btns').hidden = !(v.me.vote?.canVote && !v.me.vote.mine);
+    // when the friendly-show card is up too, stack above it
+    voteCard.style.bottom = !fsCard.hidden ? `calc(100% + 12px + ${fsCard.offsetHeight}px)` : '';
+    const key = `${vote.byName}:${vote.modeId}`;
+    if (key !== voteKey || vote.endsIn > voteEnds + 500) {
+      voteKey = key;
+      const bar = $('vote-bar');
+      bar.getAnimations().forEach((x) => x.cancel());
+      bar.animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], { duration: vote.endsIn ?? 10000, fill: 'forwards' });
+    }
+    voteEnds = vote.endsIn ?? 0;
   }
 
   /** The card you get when you leave your seat: how the time at the table went. */
@@ -553,7 +619,9 @@ export function createTableView({ send, getMe = () => null }) {
     if (!view) return;
     const v = view;
     let text = '';
-    if (v.phase === 'waiting') {
+    if (v.phase === 'waiting' && v.paused) {
+      text = v.paused === 'saveFailed' ? 'Table paused — the last hand couldn\'t be saved' : 'Server restarting after this hand';
+    } else if (v.phase === 'waiting') {
       const seated = v.seats.filter(Boolean).length;
       text = seated < 2 ? 'Waiting for players to sit down…' : 'Waiting for players with enough chips…';
     } else if (v.phase === 'countdown') {
@@ -580,6 +648,14 @@ export function createTableView({ send, getMe = () => null }) {
   function onEvent(e) {
     if (!view) return;
     switch (e.type) {
+      case 'modeVoteResult':
+        if (e.outcome === 'passed') toast(`${e.modeName} from the next hand`);
+        else if (e.outcome === 'failed') toast(`Mode stays ${e.stayName}`);
+        else toast('Vote cancelled');
+        break;
+      case 'modeChanged':
+        toast(`The admin turned that mode off: ${e.modeName ?? e.modeId} from the next hand`);
+        break;
       case 'handStart':
         dealer = e.dealer;
         document.getElementById('banner').hidden = true;
@@ -648,16 +724,20 @@ export function createTableView({ send, getMe = () => null }) {
         floatEmoji(avatarOf(e.seat), e.emoji);
         break;
       case 'friendlyRequest':
-        if (e.to === view.me.seat) sfx.alert();
-        else if (e.from !== view.me.seat) toast(`${nameOf(e.from)} asked ${nameOf(e.to)} for a friendly show`);
+        if (e.to === view.me.seat) sfx.alert(); // others: the hand log is enough
         break;
       case 'friendlyResult':
         if (e.outcome === 'cancelled') break;
         if (e.from === view.me.seat) {
           toast(e.outcome === 'accepted' ? `${nameOf(e.to)} showed you their cards` : `${nameOf(e.to)} declined your friendly show`, e.outcome === 'accepted' ? '' : 'err');
-          if (e.outcome === 'accepted') sfx.flip();
-        } else if (e.to !== view.me.seat) {
-          toast(e.outcome === 'accepted' ? `${nameOf(e.to)} showed ${nameOf(e.from)} their cards` : `${nameOf(e.to)} declined ${nameOf(e.from)}'s friendly show`);
+          if (e.outcome === 'accepted') {
+            sfx.flip();
+            const spot = spotEls[e.to];
+            spot.classList.remove('friendly-reveal');
+            void spot.offsetWidth; // restart the glow
+            spot.classList.add('friendly-reveal');
+            setTimeout(() => spot.classList.remove('friendly-reveal'), 2500);
+          }
         }
         break;
       case 'show':
@@ -665,7 +745,7 @@ export function createTableView({ send, getMe = () => null }) {
         toast(`${nameOf(e.from)} asked for a SHOW!`);
         break;
       case 'win': {
-        const big = e.handName === 'Trail' || e.handName === 'Pure Sequence';
+        const big = !!e.handBig;
         const iWon = e.winners.some((w) => w.seat === view.me.seat);
         const names = e.winners.map((w) => w.name).join(' & ');
         const amount = e.winners.reduce((s, w) => s + w.amount, 0);

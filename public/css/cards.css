@@ -56,3 +56,8 @@
 .chip.c-blue { --c: #2563eb; } .chip.c-green { --c: #16a34a; } .chip.c-black { --c: #1f1f1f; }
 .chip.c-purple { --c: #7c3aed; } .chip.c-gold { --c: #c79a2a; } .chip.c-red { --c: #d33; }
 .chip-sm { width: 18px; height: 18px; }
+
+/* wild cards (Joker mode): gold star in the corner and a gold edge */
+.face.front.wild { box-shadow: inset 0 0 0 2px var(--gold, #e8c26a); }
+.wild-star { position: absolute; right: 7%; top: 5%; color: #d4a017; font-size: calc(var(--w) * .26); line-height: 1; text-shadow: 0 0 3px rgba(255, 215, 90, .8); }
+.card.sm .wild-star { font-size: 11px; right: 3px; top: 1px; }

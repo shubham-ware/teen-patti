@@ -16,6 +16,17 @@ function world() {
   return { db, a, b, c, hand };
 }
 
+test('best hand counts classic hands only', () => {
+  const { db, a, b } = world();
+  const win = (summary) => db.applyHandResult({
+    pot: 20, winnerIds: [a], summary, deltas: { [a]: 10, [b]: -10 }, stats: { [a]: { won: true }, [b]: { won: false } },
+  });
+  win({ mode: 'muflis', handName: 'Trail' });
+  win({ mode: 'joker', handName: 'Trail (wild)' });
+  win({ handName: 'Pair' });
+  assert.equal(db.userStats(a).bestHand, 'Pair');
+});
+
 test('stats: wins, streaks, biggest win, best hand, and chips over time', () => {
   const { db, a, b, hand } = world();
   hand(a, b, 50, 'Pair');

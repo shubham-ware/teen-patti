@@ -39,7 +39,10 @@ export async function start(opts = {}) {
   return { app, base, register, sock, users };
 }
 
-export const call = (s, ev, payload) => new Promise((resolve) => s.emit(ev, payload, resolve));
+/** Emit with an ack; an event the server doesn't answer resolves {ok:false} after 2 s instead of hanging. */
+export const call = (s, ev, payload) => new Promise((resolve) => {
+  s.timeout(2000).emit(ev, payload, (err, res) => resolve(err ? { ok: false, error: 'no ack' } : res));
+});
 
 export async function until(fn, ms = 3000) {
   const end = Date.now() + ms;

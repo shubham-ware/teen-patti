@@ -81,3 +81,41 @@ test('someone sitting in a just-vacated seat during the result never sees the ol
   assert.equal(v.seats[0].inHand, false);
   assert.equal(v.me.inHand, false);
 });
+
+test('a viewer gets hand names only for cards they can see', () => {
+  const { table } = setup(3);
+  let v = buildView(table, 'u0');
+  assert.equal(v.me.cards, null);
+  assert.equal(v.me.hand, null, 'blind self gets no name');
+  assert.equal(v.seats[0].hand, null);
+  assert.equal(v.seats[1].hand, null);
+  table.act('u0', { type: 'see' });
+  v = buildView(table, 'u0');
+  assert.equal(typeof v.me.hand.name, 'string');
+  assert.equal(v.seats[0].hand.name, v.me.hand.name);
+  assert.equal(v.seats[1].hand, null, 'other hidden cards get no name');
+  assert.equal(buildView(table, 'u1').seats[0].hand, null, 'another player cannot see it');
+  const spec = buildView(table, null);
+  for (const s of spec.seats.filter(Boolean)) assert.equal(s.hand, null);
+  assert.equal(spec.me.hand ?? null, null);
+});
+
+test('hand names follow reveals at showdown', () => {
+  const { table, act } = setup(2, { hands: { 0: 'AS AH AD', 1: '2S 7H 9D' } });
+  act(1, 'show');
+  const spec = buildView(table, null);
+  assert.equal(spec.phase, 'result');
+  assert.equal(typeof spec.seats[0].hand.name, 'string');
+  assert.equal(spec.seats[0].hand.cat > spec.seats[1].hand.cat, true);
+  assert.equal(typeof spec.seats[1].hand.name, 'string');
+});
+
+test('joker card and wild ranks are public', () => {
+  const { table } = setup(3, { modeId: 'joker' });
+  const v = buildView(table, null);
+  assert.deepEqual(v.joker, table.hand.joker);
+  assert.deepEqual(v.wildRanks, [table.hand.joker.r]);
+  const c = buildView(setup(3).table, null);
+  assert.equal(c.joker, null);
+  assert.deepEqual(c.wildRanks, []);
+});

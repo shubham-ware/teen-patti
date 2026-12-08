@@ -30,7 +30,7 @@ export function createStats({ send }) {
     const tiles = [
       ['Chips', fmt(s.chips)],
       ['Win rate', s.handsPlayed ? `${Math.round((100 * s.handsWon) / s.handsPlayed)}%` : '–', `${s.handsWon} of ${s.handsPlayed} hands`],
-      ['Best hand', s.bestHand ?? '–', 'best hand won at a show'],
+      ['Best hand', s.bestHand ?? '–', 'best Classic hand won at a show'],
       ['Biggest win', s.biggestWin ? `+${fmt(s.biggestWin)}` : '–', `best pot ${fmt(s.biggestPot)}`],
       ['Current streak', streak, `longest win streak ${s.longestWinStreak}`],
       ['Won at the table', signed(s.netFromHands), s.sideBetNet ? `side-bets ${signed(s.sideBetNet)}` : 'all hands'],

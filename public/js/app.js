@@ -2,6 +2,8 @@
 import { cardEl, fmt } from './cards.js';
 import { createTableView } from './table-view.js';
 import { createAdmin } from './admin.js';
+import { logLine } from './log-line.js';
+import { nextModeId } from './mode-text.js';
 import { createStats } from './stats.js';
 import { toast } from './fx.js';
 import { sfx, unlock, isMuted, setMuted } from './sound.js';
@@ -96,10 +98,13 @@ function connect(token) {
     }
   });
   socket.on('disconnect', (reason) => {
+    // The server cut us off (e.g. our PIN was reset): reconnect once, so a dead session lands on the login screen.
+    if (reason === 'io server disconnect') { socket.connect(); return; }
     if (reason !== 'io client disconnect') toast('Connection lost — reconnecting…', 'err');
   });
   socket.on('state', (v) => {
     view = v;
+    viewAt = performance.now();
     table.render(v);
     updateMenu();
   });
@@ -112,6 +117,7 @@ function connect(token) {
     me = m;
     $('my-balance').querySelector('b').textContent = fmt(m.chips);
     $('btn-admin').hidden = !m.isAdmin;
+    $('m-admin').hidden = !m.isAdmin;
     $('menu-who').textContent = m.username;
     if (m.isAdmin && location.pathname === '/admin' && !admin.isOpen()) admin.open();
     renderBoard();
@@ -219,27 +225,7 @@ function renderBoard() {
 }
 
 function addLog(e) {
-  const name = (seat) => view?.seats[seat]?.name ?? '?';
-  let html = null;
-  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  if (e.type === 'win') {
-    const who = e.winners.map((w) => `<b>${esc(w.name)}</b>`).join(' & ');
-    html = `${who} won <b>${fmt(e.pot)}</b>${e.handName ? ` with ${esc(e.handName)}` : ' (everyone else packed)'}`;
-  } else if (e.type === 'sideshowResult' && e.outcome === 'accepted') {
-    html = `Side-show ${esc(name(e.from))} vs ${esc(name(e.to))}: <b>${esc(name(e.loser))}</b> packed`;
-  } else if (e.type === 'friendlyResult' && e.outcome === 'accepted') {
-    html = `Friendly show: <b>${esc(name(e.to))}</b> showed ${esc(name(e.from))} their cards`;
-  } else if (e.type === 'sideBetResult') {
-    const won = e.bets.filter((b) => b.net > 0).map((b) => `${esc(b.name)} +${fmt(b.net)}`);
-    html = e.refunded
-      ? `Side pool ${fmt(e.pool)}: nobody backed the winner, all bets returned`
-      : `Side pool <b>${fmt(e.pool)}</b>: ${won.length ? won.join(', ') : 'no winners'}`;
-  } else if (e.type === 'sessionEnd') {
-    const n = e.net >= 0 ? `${fmt(e.net)} up` : `${fmt(-e.net)} down`;
-    html = `<b>${esc(e.name)}</b> left the table ${n} after ${e.hands} hand${e.hands === 1 ? '' : 's'}`;
-  } else if (e.type === 'handStart') {
-    html = `Hand #${e.number} — boot ${fmt(e.boot)}`;
-  }
+  const html = logLine(e, (seat) => view?.seats[seat]?.name ?? '?');
   if (!html) return;
   log.unshift({ html, win: e.type === 'win' });
   log.length = Math.min(log.length, 40);
@@ -254,8 +240,46 @@ function updateMenu() {
   if (!s) $('react-pop').hidden = true;
   $('m-stand').hidden = !s;
   $('m-sitout').hidden = !s;
+  paintModeItem();
   if (s) $('m-sitout').textContent = s.sittingOut ? "I'm back — deal me in" : 'Sit out next hands';
 }
+
+// "Change mode": disabled with a countdown during the cooldown; opens a list of the other enabled modes.
+let viewAt = 0;
+function paintModeItem() {
+  const b = $('m-mode');
+  const req = view?.me.modeRequest;
+  b.hidden = view?.me.seat == null || !req;
+  if (b.hidden) return;
+  b.disabled = !req.allowed;
+  const secs = req.cooldownEndsIn > 0 ? Math.ceil((req.cooldownEndsIn - (performance.now() - viewAt)) / 1000) : 0;
+  b.textContent = !req.allowed && secs > 0 ? `Change mode (wait ${secs}s)` : 'Change mode';
+}
+setInterval(paintModeItem, 500);
+
+function openModeList() {
+  const box = $('mode-list');
+  box.innerHTML = '';
+  const nextId = nextModeId(view);
+  for (const m of view.modes.filter((x) => x.enabled && x.id !== nextId)) {
+    const b = document.createElement('button');
+    b.className = 'mode-opt';
+    b.dataset.mode = m.id;
+    b.innerHTML = '<b class="mo-name"></b><small class="mo-blurb"></small>';
+    b.querySelector('.mo-name').textContent = m.name;
+    b.querySelector('.mo-blurb').textContent = m.blurb;
+    b.addEventListener('click', async () => {
+      $('mode-modal').hidden = true;
+      await send('mode:propose', { modeId: m.id }); // send() toasts an error from the ack
+    });
+    box.appendChild(b);
+  }
+  if (!box.childElementCount) box.textContent = 'No other modes are on offer.';
+  $('mode-modal').hidden = false;
+}
+$('m-mode').addEventListener('click', () => { if (view?.modes) openModeList(); });
+$('mode-close').addEventListener('click', () => { $('mode-modal').hidden = true; });
+$('mode-modal').addEventListener('click', (e) => { if (e.target === $('mode-modal')) $('mode-modal').hidden = true; });
 
 const drawer = $('drawer');
 $('btn-board').addEventListener('click', () => drawer.classList.toggle('open'));
@@ -266,11 +290,28 @@ document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () 
   $('tab-log').hidden = t.dataset.tab !== 'log';
 }));
 $('btn-admin').addEventListener('click', () => admin.open());
+$('m-admin').addEventListener('click', () => admin.open());
+$('m-board').addEventListener('click', () => drawer.classList.add('open'));
+
+// Phones in portrait: the 😀 button sits beside your own seat at the bottom instead of in the top bar.
+const narrowMQ = matchMedia('(max-width: 600px) and (orientation: portrait)');
+const placeReact = () => {
+  const r = $('react-menu');
+  if (narrowMQ.matches) $('me-slot').appendChild(r);
+  else $('btn-sound').before(r);
+};
+narrowMQ.addEventListener('change', placeReact);
+placeReact();
 
 const soundBtn = $('btn-sound');
-const paintSound = () => { soundBtn.textContent = isMuted() ? '🔇' : '🔊'; };
+const paintSound = () => {
+  soundBtn.textContent = isMuted() ? '🔇' : '🔊';
+  $('m-sound').textContent = isMuted() ? 'Sound: off' : 'Sound: on';
+};
 paintSound();
-soundBtn.addEventListener('click', () => { setMuted(!isMuted()); paintSound(); unlock(); sfx.chip(); });
+const toggleSound = () => { setMuted(!isMuted()); paintSound(); unlock(); sfx.chip(); };
+soundBtn.addEventListener('click', toggleSound);
+$('m-sound').addEventListener('click', toggleSound);
 
 const reactPop = $('react-pop');
 $('btn-react').addEventListener('click', (e) => { e.stopPropagation(); reactPop.hidden = !reactPop.hidden; });

@@ -1,4 +1,5 @@
 import { MAX_SEATS } from './table.js';
+import { modeById, MODES } from './modes.js';
 
 const remaining = (at, now) => (at ? Math.max(0, at - now) : null);
 
@@ -26,6 +27,12 @@ export function buildView(table, userId) {
     return null;
   };
 
+  const inPlay = !!h && (table.phase === 'playing' || inResult);
+  const handMode = modeById(h ? h.modeId : table.modeId);
+  const ctx = { joker: inPlay ? h.joker : null };
+  // A hand name is derived from cards, so it is only sent when the cards themselves are visible.
+  const describe = (cards) => (cards ? handMode.describe(cards, ctx) : null);
+
   const seats = [];
   for (let i = 0; i < MAX_SEATS; i++) {
     const s = table.seats[i];
@@ -45,17 +52,42 @@ export function buildView(table, userId) {
       contributed: p?.contributed ?? 0,
       cardCount: p ? p.cards.length : 0,
       cards: visibleCards(i),
+      hand: describe(visibleCards(i)),
       isDealer: h ? h.dealer === i : table.lastDealer === i,
     });
   }
 
+  const myCards = mySeat !== null ? visibleCards(mySeat) : null;
   const myPlayer = mySeat !== null ? playerAt(mySeat) : null;
   const ss = h?.sideshow;
   const friendlyTo = mySeat !== null ? h?.friendly?.[mySeat] : null;
   const friendlyFromEntry = mySeat !== null && h?.friendly ? Object.entries(h.friendly).find(([, r]) => r.from === mySeat) : null;
   const friendlyFrom = friendlyFromEntry ? { to: Number(friendlyFromEntry[0]), endsAt: friendlyFromEntry[1].endsAt } : null;
+  const handModeId = h ? h.modeId : table.modeId;
+  const modeInfo = (id) => { const m = modeById(id); return { id: m.id, name: m.name, blurb: m.blurb }; };
+  const v = table.vote;
+  const mySeatEntry = mySeat !== null ? table.seats[mySeat] : null;
+  const cooldown = userId == null ? 0 : table.cooldownLeft(userId);
+  const modeRequest = {
+    allowed: !!mySeatEntry && !mySeatEntry.sittingOut && !mySeatEntry.leaving && !v && cooldown === 0,
+    cooldownEndsIn: cooldown > 0 ? cooldown : null,
+  };
+  const myVote = !v ? null : {
+    canVote: userId != null && v.eligible.includes(userId) && !v.yes.has(userId) && !v.no.has(userId),
+    mine: v.yes.has(userId) ? 'yes' : v.no.has(userId) ? 'no' : null,
+  };
   return {
     phase: table.phase,
+    mode: modeInfo(handModeId),
+    joker: ctx.joker,
+    wildRanks: handMode.wildRanks(ctx),
+    nextMode: table.modeId !== handModeId ? table.modeId : null,
+    modes: MODES.map((m) => ({ id: m.id, name: m.name, blurb: m.blurb, enabled: table.enabledModes.includes(m.id) })),
+    vote: v ? {
+      byName: v.byName, modeId: v.modeId, modeName: modeById(v.modeId).name,
+      eligible: v.eligible.length, yes: v.yes.size, no: v.no.size, endsIn: remaining(v.endsAt, now),
+    } : null,
+    paused: table.paused,
     handNumber: h?.number ?? table.handNumber,
     countdownEndsIn: remaining(table.countdownEndsAt, now),
     resultEndsIn: remaining(table.resultEndsAt, now),
@@ -81,11 +113,14 @@ export function buildView(table, userId) {
     lastResult: inResult ? table.lastResult : null,
     me: {
       userId,
+      vote: myVote,
+      modeRequest,
       seat: mySeat,
       inHand: !!myPlayer,
       seen: !!myPlayer?.seen,
       packed: !!myPlayer?.packed,
-      cards: mySeat !== null ? visibleCards(mySeat) : null,
+      cards: myCards,
+      hand: describe(myCards),
       sideBet: (userId != null && h?.sideBets[userId]) ? { seat: h.sideBets[userId].seat, amount: h.sideBets[userId].amount } : null,
       actions: table.actionsFor(userId),
       sideshowPrompt: ss && ss.to === mySeat && mySeat !== null

@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { HAND_NAMES } from './game/evaluate.js';
+import { MODES } from './game/modes.js';
 
 export const DEFAULT_SETTINGS = { boot: 10, chaalLimitX: 128, potLimitX: 1024, turnSeconds: 30, startingChips: 10000 };
 
@@ -83,6 +84,8 @@ export function openDb(path = 'data/teenpatti.db') {
     }
   };
 
+  const put = (k, v) => q('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v);
+
   const db = {
     raw: sql,
     countUsers: () => q('SELECT COUNT(*) AS n FROM users').get().n,
@@ -155,7 +158,8 @@ export function openDb(path = 'data/teenpatti.db') {
     userStats(userId) {
       const u = db.getUser(userId);
       if (!u) return null;
-      const hands = q(`SELECT l.delta, l.at, h.pot, ${WON} AS won, json_extract(h.summary_json, '$.handName') AS handName
+      const hands = q(`SELECT l.delta, l.at, h.pot, ${WON} AS won, json_extract(h.summary_json, '$.handName') AS handName,
+          json_extract(h.summary_json, '$.mode') AS mode
         FROM ledger l JOIN hands h ON h.id = l.hand_id
         WHERE l.user_id = ? AND l.reason = 'hand' ORDER BY l.id`).all(userId);
       let longestWin = 0;
@@ -168,7 +172,7 @@ export function openDb(path = 'data/teenpatti.db') {
         longestWin = Math.max(longestWin, run);
         if (x.won) biggestWin = Math.max(biggestWin, x.delta);
         else biggestLoss = Math.min(biggestLoss, x.delta);
-        if (x.won && x.handName) best = Math.max(best, HAND_NAMES.indexOf(x.handName));
+        if (x.won && x.handName && (x.mode == null || x.mode === 'classic')) best = Math.max(best, HAND_NAMES.indexOf(x.handName));
       }
       let streak = null; // the current run: wins or losses, from the latest hand back
       if (hands.length) {
@@ -220,6 +224,26 @@ export function openDb(path = 'data/teenpatti.db') {
       });
       return db.getSettings();
     },
+    getTableMode() {
+      const row = q("SELECT value FROM settings WHERE key = 'mode'").get();
+      return MODES.some((m) => m.id === row?.value) ? row.value : 'classic';
+    },
+    setTableMode: (id) => put('mode', String(id)),
+    /** Known mode ids only, classic always on; all four when never set or unreadable. */
+    getEnabledModes() {
+      const all = MODES.map((m) => m.id);
+      const row = q("SELECT value FROM settings WHERE key = 'enabledModes'").get();
+      if (!row) return all;
+      let list;
+      try {
+        list = JSON.parse(row.value);
+      } catch {
+        return all;
+      }
+      if (!Array.isArray(list)) return all;
+      return all.filter((id) => id === 'classic' || list.includes(id));
+    },
+    setEnabledModes: (ids) => put('enabledModes', JSON.stringify(ids)),
     createSession(userId) {
       const token = randomBytes(24).toString('hex');
       q('INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)').run(token, userId, now());

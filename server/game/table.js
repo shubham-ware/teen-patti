@@ -1,12 +1,14 @@
 import { EventEmitter } from 'node:events';
 import { createDeck, shuffle } from './deck.js';
-import { compareHands, evaluate } from './evaluate.js';
+import { MODES, modeById } from './modes.js';
 
 export const MAX_SEATS = 10;
 export const COUNTDOWN_MS = 5000;
 export const RESULT_MS = 6000;
 export const SIDESHOW_MS = 15000;
 export const FRIENDLY_MS = 15000;
+export const VOTE_MS = 10000;
+export const VOTE_COOLDOWN_MS = 120000;
 const MISSES_TO_SIT_OUT = 2;
 
 export const realClock = {
@@ -23,9 +25,15 @@ const fail = (msg) => { throw new GameError(msg); };
  * Emits 'event' (animation cues), 'change' (state changed), 'handEnd' (persist deltas).
  */
 export class Table extends EventEmitter {
-  constructor({ settings, clock = realClock, deckFn = () => shuffle(createDeck()), handNumber = 0, timing = {} }) {
+  constructor({ settings, clock = realClock, deckFn = () => shuffle(createDeck()), handNumber = 0, timing = {}, modeId = 'classic', enabledModes = MODES.map((m) => m.id) }) {
     super();
-    this.timing = { countdown: COUNTDOWN_MS, result: RESULT_MS, sideshow: SIDESHOW_MS, friendly: FRIENDLY_MS, ...timing };
+    this.enabledModes = [...new Set([...enabledModes, 'classic'])];
+    if (!this.enabledModes.includes(modeId)) modeId = 'classic';
+    this.vote = null; // live vote to change the mode, see proposeMode
+    this.voteTimer = null;
+    this.voteCooldowns = new Map(); // userId -> when they may ask again
+    this.modeId = modeId; // mode for the next deal; a hand in play keeps its own
+    this.timing = { countdown: COUNTDOWN_MS, result: RESULT_MS, sideshow: SIDESHOW_MS, friendly: FRIENDLY_MS, vote: VOTE_MS, ...timing };
     this.settings = { ...settings };
     this.clock = clock;
     this.deckFn = deckFn;
@@ -39,6 +47,7 @@ export class Table extends EventEmitter {
     this.resultEndsAt = null;
     this.timer = null; // countdown / result timer
     this.turnTimer = null;
+    this.paused = null; // null | 'saveFailed' | 'restarting': no new hand is dealt while set
   }
 
   // ---------- seating ----------
@@ -70,6 +79,7 @@ export class Table extends EventEmitter {
   stand(userId) {
     const idx = this.seatOf(userId);
     if (idx === null) return;
+    this._voterStands(userId);
     const p = this.hand?.players[idx];
     if (this.phase === 'playing' && p) {
       this.seats[idx].leaving = true;
@@ -121,6 +131,90 @@ export class Table extends EventEmitter {
     this._changed();
   }
 
+  // ---------- mode vote ----------
+
+  setEnabledModes(ids) {
+    this.enabledModes = [...new Set([...ids, 'classic'])].filter((id) => MODES.some((m) => m.id === id));
+    if (this.vote && !this.enabledModes.includes(this.vote.modeId)) this._endVote('cancelled');
+    if (!this.enabledModes.includes(this.modeId)) {
+      this.modeId = 'classic';
+      this._emit({ type: 'modeChanged', modeId: 'classic', modeName: modeById('classic').name, reason: 'disabled' });
+      this._changed();
+      this.emit('modeId', 'classic'); // persistence last: a throwing listener must not leave clients stale
+      return;
+    }
+    this._changed();
+  }
+
+  cooldownLeft(userId) {
+    return Math.max(0, (this.voteCooldowns.get(userId) ?? 0) - this.clock.now());
+  }
+
+  proposeMode(userId, modeId) {
+    const idx = this.seatOf(userId);
+    if (idx === null || this.seats[idx].sittingOut || this.seats[idx].leaving) fail('Sit in to ask for a mode change');
+    if (!this.enabledModes.includes(modeId)) fail('That mode is not available');
+    if (modeId === this.modeId) fail('That mode is already next');
+    if (this.vote) fail('A vote is already running');
+    const wait = this.cooldownLeft(userId);
+    if (wait > 0) fail(`Wait ${Math.ceil(wait / 1000)} seconds before asking again`);
+    const eligible = this.seats.filter((s) => s && !s.sittingOut && !s.leaving).map((s) => s.userId);
+    this.vote = {
+      by: userId, byName: this.seats[idx].name, modeId, eligible,
+      yes: new Set([userId]), no: new Set(), endsAt: this.clock.now() + this.timing.vote,
+    };
+    this.voteTimer = this.clock.setTimeout(() => this._resolveVote(true), this.timing.vote);
+    this._emit({ type: 'modeVote', byName: this.vote.byName, modeId, modeName: modeById(modeId).name });
+    this._resolveVote(false);
+    this._changed();
+  }
+
+  voteMode(userId, yes) {
+    const v = this.vote;
+    if (!v) fail('No vote is running');
+    if (!v.eligible.includes(userId)) fail('You cannot vote on this one');
+    if (v.yes.has(userId) || v.no.has(userId)) fail('You already voted');
+    (yes ? v.yes : v.no).add(userId);
+    this._resolveVote(false);
+    this._changed();
+  }
+
+  /** An eligible voter who stands counts as no; the requester standing cancels the vote. */
+  _voterStands(userId) {
+    const v = this.vote;
+    if (!v) return;
+    if (v.by === userId) { this._endVote('cancelled'); return; }
+    if (!v.eligible.includes(userId)) return;
+    v.yes.delete(userId);
+    v.no.add(userId);
+    this._resolveVote(false);
+  }
+
+  _resolveVote(timeUp) {
+    const v = this.vote;
+    if (!v) return;
+    if (v.yes.size > v.eligible.length / 2) this._endVote('passed');
+    else if (timeUp || v.no.size >= v.eligible.length / 2) this._endVote('failed');
+  }
+
+  _endVote(outcome) {
+    const v = this.vote;
+    this.clock.clearTimeout(this.voteTimer);
+    this.voteTimer = null;
+    this.vote = null;
+    if (outcome === 'passed') {
+      this.modeId = v.modeId;
+    } else if (outcome === 'failed') {
+      this.voteCooldowns.set(v.by, this.clock.now() + VOTE_COOLDOWN_MS);
+    }
+    this._emit({
+      type: 'modeVoteResult', outcome, modeId: v.modeId, modeName: modeById(v.modeId).name,
+      stayName: modeById(this.modeId).name, yes: v.yes.size, no: v.no.size,
+    });
+    this._changed();
+    if (outcome === 'passed') this.emit('modeId', v.modeId); // persistence last
+  }
+
   // ---------- hand lifecycle ----------
 
   _eligibleSeats() {
@@ -132,7 +226,21 @@ export class Table extends EventEmitter {
     return out;
   }
 
+  /** Stop (reason) or allow (null) new hands. A countdown is cancelled; a hand in play is left to finish. */
+  setPaused(reason) {
+    this.paused = reason ?? null;
+    if (this.paused && this.phase === 'countdown') {
+      this.clock.clearTimeout(this.timer);
+      this.timer = null;
+      this.countdownEndsAt = null;
+      this.phase = 'waiting';
+    }
+    this._maybeCountdown();
+    this._changed();
+  }
+
   _maybeCountdown() {
+    if (this.paused) return;
     if (this.phase === 'waiting' && this._eligibleSeats().length >= 2) {
       this.phase = 'countdown';
       this.countdownEndsAt = this.clock.now() + this.timing.countdown;
@@ -171,7 +279,11 @@ export class Table extends EventEmitter {
       players[i] = { userId: this.seats[i].userId, cards: [], seen: false, packed: false, contributed: boot };
     }
     for (let r = 0; r < 3; r++) for (const i of order) players[i].cards.push(deck.shift());
+    const modeId = this.modeId;
+    const joker = modeById(modeId).joker ? deck.shift() : null;
     this.hand = {
+      modeId,
+      joker,
       number: this.handNumber,
       dealer,
       boot,
@@ -195,7 +307,7 @@ export class Table extends EventEmitter {
       log: [],
     };
     this.phase = 'playing';
-    this._emit({ type: 'handStart', number: this.handNumber, dealer, boot });
+    this._emit({ type: 'handStart', number: this.handNumber, dealer, boot, mode: { id: modeId, name: modeById(modeId).name } });
     this._emit({ type: 'deal', order });
     this._startTurnTimer();
     this._changed();
@@ -272,10 +384,18 @@ export class Table extends EventEmitter {
     this._emit({ type: 'bet', seat, amount, kind, pot: h.pot, stake: h.stake });
   }
 
+  _mode() { return modeById(this.hand.modeId); }
+
+  _ctx() { return { joker: this.hand.joker }; }
+
   /** Winners: seats; pot split evenly, remainder to first winner clockwise from dealer. */
-  _finish(winnerSeats, reason, handName, reveals = {}) {
+  _finish(winnerSeats, reason, showdown, reveals = {}) {
     if (this.phase !== 'playing') return; // a hand settles exactly once
     const h = this.hand;
+    const best = showdown ? this._mode().describe(h.players[winnerSeats[0]].cards, this._ctx()) : null;
+    const handName = best ? best.name : null;
+    const handCat = best?.cat;
+    const handBig = best?.big;
     this._clearTurnTimer();
     if (h.sideshowTimer) this.clock.clearTimeout(h.sideshowTimer);
     this._clearFriendly(h);
@@ -303,10 +423,10 @@ export class Table extends EventEmitter {
       }
     }
     const side = this._settleSideBets(winners.map((w) => w.seat));
-    this.lastResult = { handNumber: h.number, reason, handName, winners, reveals, pot: h.pot, sideBets: side.summary };
+    this.lastResult = { handNumber: h.number, reason, handName, handCat, handBig, winners, reveals, pot: h.pot, sideBets: side.summary };
     this.phase = 'result';
     this.resultEndsAt = this.clock.now() + this.timing.result;
-    this._emit({ type: 'win', winners, reason, handName, reveals, pot: h.pot });
+    this._emit({ type: 'win', winners, reason, handName, handCat, handBig, reveals, pot: h.pot });
     if (side.summary) this._emit({ type: 'sideBetResult', ...side.summary });
     this.emit('handEnd', {
       handNumber: h.number,
@@ -316,7 +436,7 @@ export class Table extends EventEmitter {
       winnerIds: winners.map((w) => w.userId),
       sideDeltas: side.deltas,
       summary: {
-        reason, handName, log: h.log, winners: winners.map(({ userId, amount }) => ({ userId, amount })), sideBets: side.summary,
+        reason, handName, mode: h.modeId, log: h.log, winners: winners.map(({ userId, amount }) => ({ userId, amount })), sideBets: side.summary,
       },
     });
     this.timer = this.clock.setTimeout(() => this._afterResult(), this.timing.result);
@@ -342,7 +462,7 @@ export class Table extends EventEmitter {
     const reveals = Object.fromEntries(seats.map((s) => [s, h.players[s].cards]));
     let best = [seats[0]];
     for (const s of seats.slice(1)) {
-      const c = compareHands(h.players[s].cards, h.players[best[0]].cards);
+      const c = this._mode().compare(h.players[s].cards, h.players[best[0]].cards, this._ctx());
       if (c > 0) best = [s];
       else if (c === 0) best.push(s);
     }
@@ -353,7 +473,7 @@ export class Table extends EventEmitter {
     const h = this.hand;
     if (h.pot < h.potLimit) return false;
     const { best, reveals } = this._showdown(this._active(), 'potlimit');
-    this._finish(best, 'potlimit', evaluate(h.players[best[0]].cards).name, reveals);
+    this._finish(best, 'potlimit', true, reveals);
     return true;
   }
 
@@ -454,11 +574,11 @@ export class Table extends EventEmitter {
         this._bet(seat, chaal, 'show');
         this.seats[seat].missed = 0;
         const other = this._active().find((i) => i !== seat);
-        const c = compareHands(h.players[seat].cards, h.players[other].cards);
+        const c = this._mode().compare(h.players[seat].cards, h.players[other].cards, this._ctx());
         const winner = c > 0 ? seat : other; // tie → requester loses
         const reveals = { [seat]: h.players[seat].cards, [other]: h.players[other].cards };
         this._emit({ type: 'show', from: seat, to: other });
-        this._finish([winner], 'show', evaluate(h.players[winner].cards).name, reveals);
+        this._finish([winner], 'show', true, reveals);
         this._changed();
         return;
       }
@@ -514,7 +634,7 @@ export class Table extends EventEmitter {
       const toUser = h.players[to].userId;
       (h.privateReveals[fromUser] ??= {})[to] = h.players[to].cards;
       (h.privateReveals[toUser] ??= {})[from] = h.players[from].cards;
-      loser = compareHands(h.players[from].cards, h.players[to].cards) > 0 ? to : from; // tie → requester
+      loser = this._mode().compare(h.players[from].cards, h.players[to].cards, this._ctx()) > 0 ? to : from; // tie → requester
       this._emit({ type: 'sideshowResult', from, to, outcome, loser });
       this._pack(loser, 'sideshow');
     } else {
@@ -689,6 +809,7 @@ export class Table extends EventEmitter {
   destroy() {
     if (this.timer) this.clock.clearTimeout(this.timer);
     this._clearTurnTimer();
+    if (this.voteTimer) this.clock.clearTimeout(this.voteTimer);
     if (this.hand?.sideshowTimer) this.clock.clearTimeout(this.hand.sideshowTimer);
     if (this.hand) this._clearFriendly(this.hand);
     this.removeAllListeners();
