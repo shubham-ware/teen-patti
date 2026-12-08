@@ -1,5 +1,4 @@
 import { cardEl, setCard, chipEl, fmt } from './cards.js';
-import { evaluate } from './evaluate.js';
 import { flyCardBack, flyChips, confetti, banner, speed, toast, floatEmoji } from './fx.js';
 import { sfx } from './sound.js';
 import { actionKey } from './action-key.js';
@@ -208,6 +207,7 @@ export function createTableView({ send, getMe = () => null }) {
     }, speed(1500));
   }
 
+  const isWild = (card) => !!card && !!view?.wildRanks?.includes(card.r);
   const avatarOf = (i) => seatEls[i]?.querySelector('.avatar');
   const nameOf = (i) => view?.seats[i]?.name ?? 'Someone';
   const elapsed = () => performance.now() - receivedAt;
@@ -226,10 +226,12 @@ export function createTableView({ send, getMe = () => null }) {
 
     for (let i = 0; i < SEATS; i++) renderSeat(i, v.seats[i], winners, dealing, reveals);
     renderPot(v);
+    renderMode(v);
     renderMyHand(v, dealing);
     renderActions(v);
     renderSideshow(v);
     renderFriendly(v);
+    renderVote(v);
     updateStatus();
   }
 
@@ -316,10 +318,10 @@ export function createTableView({ send, getMe = () => null }) {
     spot.classList.toggle('revealed', !!shown);
     el.classList.toggle('shown', !!shown);
     [...cardsBox.children].forEach((c, k) => {
-      setCard(c, shown ? shown[k] : null);
+      setCard(c, shown ? shown[k] : null, true, !!shown && isWild(shown[k]));
       c.classList.toggle('win', !!shown && v.phase === 'result' && winners.has(i));
     });
-    spot.querySelector('.spot-hand').textContent = shown && (reveals[i] || !isMe) ? evaluate(shown).name : '';
+    spot.querySelector('.spot-hand').textContent = shown && (reveals[i] || !isMe) ? (s.hand?.name ?? '') : '';
     const bet = spot.querySelector('.spot-bet');
     bet.innerHTML = '';
     if (s.contributed > 0) {
@@ -356,14 +358,33 @@ export function createTableView({ send, getMe = () => null }) {
       : `Boot ${fmt(v.settings.boot)}`;
   }
 
+  // ---------- mode badge + joker ----------
+  const lowerFirst = (s) => (s ? s[0].toLowerCase() + s.slice(1) : '');
+  const jokerCard = cardEl('sm');
+  jokerCard.classList.add('joker-face');
+  $('joker-card').appendChild(jokerCard);
+
+  function renderMode(v) {
+    const badge = $('mode-badge');
+    badge.hidden = !v.mode;
+    if (v.mode) {
+      $('mode-text').textContent = `${v.mode.name} · ${lowerFirst(v.mode.blurb)}`;
+      const next = $('mode-next');
+      next.hidden = !v.nextMode;
+      next.textContent = v.nextMode ? `Next hand: ${v.nextMode.name}` : '';
+    }
+    $('joker-card').hidden = !v.joker;
+    setCard(jokerCard, v.joker ?? null, false, !!v.joker);
+  }
+
   function renderMyHand(v, dealing) {
     const me = v.me;
     myCardsEl.hidden = !me.inHand || dealing;
     myCardsEl.classList.toggle('packed', me.packed);
     myCardsEl.classList.toggle('can-see', !!me.actions.see);
     myCardsEl.title = me.actions.see ? 'Tap to see your cards' : '';
-    myCardEls.forEach((c, k) => setCard(c, me.cards ? me.cards[k] : null));
-    $('my-hand-name').textContent = me.inHand && me.cards ? evaluate(me.cards).name : (me.inHand && !me.packed ? 'Playing blind' : '');
+    myCardEls.forEach((c, k) => setCard(c, me.cards ? me.cards[k] : null, true, !!me.cards && isWild(me.cards[k])));
+    $('my-hand-name').textContent = me.inHand && me.cards ? (me.hand?.name ?? '') : (me.inHand && !me.packed ? 'Playing blind' : '');
   }
 
   function btn(label, sub, cls, onClick, enabled = true) {
@@ -521,6 +542,33 @@ export function createTableView({ send, getMe = () => null }) {
     const bar = $('friendly-bar');
     bar.getAnimations().forEach((x) => x.cancel());
     bar.animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], { duration: (ask ?? wait).endsIn ?? 15000, fill: 'forwards' });
+  }
+
+  // ---------- mode vote: floats like the friendly-show card, never inside the action bar ----------
+  const voteCard = $('vote-card');
+  let voteKey = '';
+  let voteEnds = 0;
+  $('vote-yes').addEventListener('click', () => send('mode:vote', { yes: true }));
+  $('vote-no').addEventListener('click', () => send('mode:vote', { yes: false }));
+
+  function renderVote(v) {
+    const vote = v.vote;
+    voteCard.hidden = !vote;
+    if (!vote) { voteKey = ''; voteEnds = 0; voteCard.style.bottom = ''; return; }
+    const blurb = v.modes?.find((m) => m.id === vote.modeId)?.blurb;
+    $('vote-text').textContent = `${vote.byName} wants ${vote.modeName}${blurb ? ` — ${lowerFirst(blurb)}` : ''}`;
+    $('vote-tally').textContent = `Yes ${vote.yes} · No ${vote.no} of ${vote.eligible}`;
+    $('vote-btns').hidden = !(v.me.vote?.canVote && !v.me.vote.mine);
+    // when the friendly-show card is up too, stack above it
+    voteCard.style.bottom = !fsCard.hidden ? `calc(100% + 12px + ${fsCard.offsetHeight}px)` : '';
+    const key = `${vote.byName}:${vote.modeId}`;
+    if (key !== voteKey || vote.endsIn > voteEnds + 500) {
+      voteKey = key;
+      const bar = $('vote-bar');
+      bar.getAnimations().forEach((x) => x.cancel());
+      bar.animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], { duration: vote.endsIn ?? 10000, fill: 'forwards' });
+    }
+    voteEnds = vote.endsIn ?? 0;
   }
 
   /** The card you get when you leave your seat: how the time at the table went. */
@@ -687,7 +735,7 @@ export function createTableView({ send, getMe = () => null }) {
         toast(`${nameOf(e.from)} asked for a SHOW!`);
         break;
       case 'win': {
-        const big = e.handName === 'Trail' || e.handName === 'Pure Sequence';
+        const big = !!e.handBig;
         const iWon = e.winners.some((w) => w.seat === view.me.seat);
         const names = e.winners.map((w) => w.name).join(' & ');
         const amount = e.winners.reduce((s, w) => s + w.amount, 0);

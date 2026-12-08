@@ -19,7 +19,32 @@ export function createAdmin({ send, getMe }) {
     if (!r.ok) return;
     $('admin-paused').hidden = r.paused !== 'saveFailed';
     renderUsers(r.users);
+    renderModes(r.modes ?? []);
     for (const [k, val] of Object.entries(r.settings)) if (form.elements[k]) form.elements[k].value = val;
+  }
+
+  function renderModes(modes) {
+    const box = $('admin-modes');
+    box.innerHTML = '';
+    for (const m of modes) {
+      const label = document.createElement('label');
+      label.className = 'admin-mode';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.value = m.id;
+      cb.checked = m.id === 'classic' || m.enabled;
+      cb.disabled = m.id === 'classic'; // Classic is always on offer
+      const nm = document.createElement('span');
+      nm.textContent = m.name;
+      label.append(cb, nm);
+      box.appendChild(label);
+    }
+    box.onchange = async () => {
+      const enabled = [...box.querySelectorAll('input:checked')].map((i) => i.value);
+      const r = await send('admin:modes', { enabled });
+      if (r.ok) toast('Modes updated');
+      refresh();
+    };
   }
 
   function renderUsers(users) {

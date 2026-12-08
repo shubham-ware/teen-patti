@@ -283,3 +283,13 @@ input { font: inherit; }
 /* the 😀 button beside your own seat at the bottom (moved there by app.js on narrow portrait screens) */
 .me-slot > #react-menu { flex: none; order: 9; }
 .me-slot > #react-menu .react-pop { top: auto; bottom: calc(100% + 6px); right: 0; }
+
+/* change-mode list + admin mode toggles */
+.mode-hint { margin: 0 0 10px; color: var(--ink-dim); font-size: .9rem; }
+.mode-list { display: grid; gap: 8px; }
+.mode-opt { display: grid; gap: 2px; text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--panel-line); background: rgba(255,255,255,.05); color: var(--ink); }
+.mode-opt:hover { background: rgba(255,255,255,.1); }
+.mode-opt small { color: var(--ink-dim); }
+.menu-pop button:disabled { opacity: .55; cursor: default; }
+.admin-modes { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 12px; }
+.admin-mode { display: flex; gap: 6px; align-items: center; }

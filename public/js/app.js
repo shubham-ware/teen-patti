@@ -103,6 +103,7 @@ function connect(token) {
   });
   socket.on('state', (v) => {
     view = v;
+    viewAt = performance.now();
     table.render(v);
     updateMenu();
   });
@@ -238,8 +239,46 @@ function updateMenu() {
   if (!s) $('react-pop').hidden = true;
   $('m-stand').hidden = !s;
   $('m-sitout').hidden = !s;
+  paintModeItem();
   if (s) $('m-sitout').textContent = s.sittingOut ? "I'm back — deal me in" : 'Sit out next hands';
 }
+
+// "Change mode": disabled with a countdown during the cooldown; opens a list of the other enabled modes.
+let viewAt = 0;
+function paintModeItem() {
+  const b = $('m-mode');
+  const req = view?.me.modeRequest;
+  b.hidden = view?.me.seat == null || !req;
+  if (b.hidden) return;
+  b.disabled = !req.allowed;
+  const secs = req.cooldownEndsIn > 0 ? Math.ceil((req.cooldownEndsIn - (performance.now() - viewAt)) / 1000) : 0;
+  b.textContent = !req.allowed && secs > 0 ? `Change mode (wait ${secs}s)` : 'Change mode';
+}
+setInterval(paintModeItem, 500);
+
+function openModeList() {
+  const box = $('mode-list');
+  box.innerHTML = '';
+  const nextId = (view.nextMode ?? view.mode)?.id;
+  for (const m of view.modes.filter((x) => x.enabled && x.id !== nextId)) {
+    const b = document.createElement('button');
+    b.className = 'mode-opt';
+    b.dataset.mode = m.id;
+    b.innerHTML = '<b class="mo-name"></b><small class="mo-blurb"></small>';
+    b.querySelector('.mo-name').textContent = m.name;
+    b.querySelector('.mo-blurb').textContent = m.blurb;
+    b.addEventListener('click', async () => {
+      $('mode-modal').hidden = true;
+      await send('mode:propose', { modeId: m.id }); // send() toasts an error from the ack
+    });
+    box.appendChild(b);
+  }
+  if (!box.childElementCount) box.textContent = 'No other modes are on offer.';
+  $('mode-modal').hidden = false;
+}
+$('m-mode').addEventListener('click', () => { if (view?.modes) openModeList(); });
+$('mode-close').addEventListener('click', () => { $('mode-modal').hidden = true; });
+$('mode-modal').addEventListener('click', (e) => { if (e.target === $('mode-modal')) $('mode-modal').hidden = true; });
 
 const drawer = $('drawer');
 $('btn-board').addEventListener('click', () => drawer.classList.toggle('open'));

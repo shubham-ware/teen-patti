@@ -359,3 +359,25 @@
 .side-bet-amounts, .side-bet-who { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
 .pill { min-height: 36px; padding: 4px 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,.25); background: rgba(0,0,0,.25); color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
 .pill.on { background: var(--gold); color: #2b1606; border-color: var(--gold); }
+
+/* game mode: badge under the pot, the joker beside it, the vote card above the bottom area */
+.mode-badge { display: grid; gap: 1px; justify-items: center; padding: 3px 10px; border-radius: 10px; background: rgba(0,0,0,.4); border: 1px solid rgba(232,194,106,.3); color: var(--gold-3); font-size: .85rem; font-weight: 700; letter-spacing: .03em; }
+.mode-badge[hidden] { display: none; }
+.mode-badge small { color: var(--ink-dim); font-size: .75rem; font-weight: 600; }
+.mode-badge small[hidden] { display: none; }
+.joker-card { display: grid; justify-items: center; gap: 2px; }
+.joker-card[hidden] { display: none; }
+.joker-card small { font-size: .65rem; letter-spacing: .2em; color: var(--gold-3); }
+.vote-card {
+  position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%); z-index: 31;
+  width: min(440px, calc(100% - 24px)); display: grid; gap: 8px; padding: 10px 12px;
+  border: 1px solid var(--gold); border-radius: 14px; background: rgba(40, 28, 8, .95); box-shadow: var(--shadow); color: var(--ink);
+}
+.vote-card[hidden] { display: none; }
+.vote-card p { margin: 0; font-size: .95rem; text-align: center; }
+.vote-card .vote-tally { font-size: .85rem; color: var(--ink-dim); font-variant-numeric: tabular-nums; }
+.vote-card .sideshow-timer > div { background: var(--gold); }
+@media (orientation: portrait) and (max-width: 820px) {
+  .mode-badge { font-size: .74rem; padding: 2px 8px; }
+  .mode-badge small { font-size: .68rem; }
+}

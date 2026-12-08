@@ -56,6 +56,7 @@
             <button id="m-board" class="narrow-only">Leaderboard</button>
             <button id="m-sound" class="narrow-only">Sound: on</button>
             <button id="m-admin" class="narrow-only" hidden>Admin panel</button>
+            <button id="m-mode" hidden>Change mode</button>
             <button id="m-sitout">Sit out next hands</button>
             <button id="m-stand">Leave seat</button>
             <button id="m-logout">Log out</button>
@@ -75,8 +76,13 @@
               <div class="pot" id="pot">
                 <div class="pot-pile" id="pot-pile"></div>
                 <div class="pot-amt"><small>POT</small><b id="pot-amt">0</b></div>
+                <div class="joker-card" id="joker-card" hidden><small>JOKER</small></div>
               </div>
               <div class="stake" id="stake"></div>
+              <div class="mode-badge" id="mode-badge" hidden>
+                <div id="mode-text"></div>
+                <small id="mode-next" hidden></small>
+              </div>
               <div class="status" id="status"></div>
             </div>
           </div>
@@ -86,6 +92,15 @@
       </div>
 
       <div class="bottom">
+        <div class="vote-card" id="vote-card" role="status" hidden>
+          <p id="vote-text"></p>
+          <p class="vote-tally" id="vote-tally"></p>
+          <div class="sideshow-timer"><div id="vote-bar"></div></div>
+          <div class="friendly-btns" id="vote-btns">
+            <button class="btn btn-ghost" id="vote-no">No</button>
+            <button class="btn btn-gold" id="vote-yes">Yes</button>
+          </div>
+        </div>
         <div class="friendly-card" id="friendly-card" role="status" hidden>
           <p id="friendly-text"></p>
           <div class="sideshow-timer"><div id="friendly-bar"></div></div>
@@ -140,6 +155,17 @@
     </div>
   </div>
 
+  <div class="modal" id="mode-modal" hidden>
+    <div class="modal-card mode-card">
+      <div class="admin-head">
+        <h2>Change mode</h2>
+        <button class="icon-btn" id="mode-close" aria-label="Close">✕</button>
+      </div>
+      <p class="mode-hint">Everyone seated votes. If it passes, the new mode starts from the next hand.</p>
+      <div class="mode-list" id="mode-list"></div>
+    </div>
+  </div>
+
   <div class="modal" id="stats-modal" hidden>
     <div class="modal-card stats-card">
       <div class="admin-head">
@@ -174,6 +200,8 @@
       </div>
       <h3>Players</h3>
       <div class="admin-users" id="admin-users"></div>
+      <h3>Modes on offer <small>(apply from the next hand)</small></h3>
+      <div class="admin-modes" id="admin-modes"></div>
       <h3>Table settings <small>(apply from the next hand)</small></h3>
       <form class="admin-settings" id="admin-settings">
         <label>Boot<input name="boot" type="number" min="1"></label>
