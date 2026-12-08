@@ -60,7 +60,8 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       return json(res, 200, out);
     } catch (e) {
       if (isLogin) {
-        lockout.fail(body.username);
+        // Only real accounts have a PIN to guess; tracking made-up names would let anyone grow this list.
+        if (db.getUserByName(String(body.username ?? '').trim())) lockout.fail(body.username);
         return json(res, 401, { error: e.message });
       }
       return json(res, 400, { error: e.message });

@@ -55,3 +55,11 @@ test('HTTP: one user locked out does not lock out another on the same IP', async
   assert.match((await locked.json()).error, /^Too many attempts — wait 30 seconds$/);
   assert.equal((await login('Amit', '1234')).status, 200);
 });
+
+test('HTTP: logins for usernames that do not exist are not tracked (no way to grow the lockout list)', async () => {
+  const { base } = await start();
+  const login = (username) => fetch(`${base}/api/login`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username, pin: '0000' }),
+  });
+  for (let i = 0; i < 6; i++) assert.equal((await login('nobody')).status, 401);
+});
