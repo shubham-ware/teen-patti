@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { createDeck, shuffle } from './deck.js';
-import { compareHands, evaluate } from './evaluate.js';
+import { modeById } from './modes.js';
 
 export const MAX_SEATS = 10;
 export const COUNTDOWN_MS = 5000;
@@ -23,8 +23,9 @@ const fail = (msg) => { throw new GameError(msg); };
  * Emits 'event' (animation cues), 'change' (state changed), 'handEnd' (persist deltas).
  */
 export class Table extends EventEmitter {
-  constructor({ settings, clock = realClock, deckFn = () => shuffle(createDeck()), handNumber = 0, timing = {} }) {
+  constructor({ settings, clock = realClock, deckFn = () => shuffle(createDeck()), handNumber = 0, timing = {}, modeId = 'classic' }) {
     super();
+    this.modeId = modeId; // mode for the next deal; a hand in play keeps its own
     this.timing = { countdown: COUNTDOWN_MS, result: RESULT_MS, sideshow: SIDESHOW_MS, friendly: FRIENDLY_MS, ...timing };
     this.settings = { ...settings };
     this.clock = clock;
@@ -186,7 +187,11 @@ export class Table extends EventEmitter {
       players[i] = { userId: this.seats[i].userId, cards: [], seen: false, packed: false, contributed: boot };
     }
     for (let r = 0; r < 3; r++) for (const i of order) players[i].cards.push(deck.shift());
+    const modeId = this.modeId;
+    const joker = modeById(modeId).joker ? deck.shift() : null;
     this.hand = {
+      modeId,
+      joker,
       number: this.handNumber,
       dealer,
       boot,
@@ -210,7 +215,7 @@ export class Table extends EventEmitter {
       log: [],
     };
     this.phase = 'playing';
-    this._emit({ type: 'handStart', number: this.handNumber, dealer, boot });
+    this._emit({ type: 'handStart', number: this.handNumber, dealer, boot, mode: { id: modeId, name: modeById(modeId).name } });
     this._emit({ type: 'deal', order });
     this._startTurnTimer();
     this._changed();
@@ -287,10 +292,18 @@ export class Table extends EventEmitter {
     this._emit({ type: 'bet', seat, amount, kind, pot: h.pot, stake: h.stake });
   }
 
+  _mode() { return modeById(this.hand.modeId); }
+
+  _ctx() { return { joker: this.hand.joker }; }
+
   /** Winners: seats; pot split evenly, remainder to first winner clockwise from dealer. */
-  _finish(winnerSeats, reason, handName, reveals = {}) {
+  _finish(winnerSeats, reason, showdown, reveals = {}) {
     if (this.phase !== 'playing') return; // a hand settles exactly once
     const h = this.hand;
+    const best = showdown ? this._mode().describe(h.players[winnerSeats[0]].cards, this._ctx()) : null;
+    const handName = best ? best.name : null;
+    const handCat = best?.cat;
+    const handBig = best?.big;
     this._clearTurnTimer();
     if (h.sideshowTimer) this.clock.clearTimeout(h.sideshowTimer);
     this._clearFriendly(h);
@@ -318,10 +331,10 @@ export class Table extends EventEmitter {
       }
     }
     const side = this._settleSideBets(winners.map((w) => w.seat));
-    this.lastResult = { handNumber: h.number, reason, handName, winners, reveals, pot: h.pot, sideBets: side.summary };
+    this.lastResult = { handNumber: h.number, reason, handName, handCat, handBig, winners, reveals, pot: h.pot, sideBets: side.summary };
     this.phase = 'result';
     this.resultEndsAt = this.clock.now() + this.timing.result;
-    this._emit({ type: 'win', winners, reason, handName, reveals, pot: h.pot });
+    this._emit({ type: 'win', winners, reason, handName, handCat, handBig, reveals, pot: h.pot });
     if (side.summary) this._emit({ type: 'sideBetResult', ...side.summary });
     this.emit('handEnd', {
       handNumber: h.number,
@@ -331,7 +344,7 @@ export class Table extends EventEmitter {
       winnerIds: winners.map((w) => w.userId),
       sideDeltas: side.deltas,
       summary: {
-        reason, handName, log: h.log, winners: winners.map(({ userId, amount }) => ({ userId, amount })), sideBets: side.summary,
+        reason, handName, mode: h.modeId, log: h.log, winners: winners.map(({ userId, amount }) => ({ userId, amount })), sideBets: side.summary,
       },
     });
     this.timer = this.clock.setTimeout(() => this._afterResult(), this.timing.result);
@@ -357,7 +370,7 @@ export class Table extends EventEmitter {
     const reveals = Object.fromEntries(seats.map((s) => [s, h.players[s].cards]));
     let best = [seats[0]];
     for (const s of seats.slice(1)) {
-      const c = compareHands(h.players[s].cards, h.players[best[0]].cards);
+      const c = this._mode().compare(h.players[s].cards, h.players[best[0]].cards, this._ctx());
       if (c > 0) best = [s];
       else if (c === 0) best.push(s);
     }
@@ -368,7 +381,7 @@ export class Table extends EventEmitter {
     const h = this.hand;
     if (h.pot < h.potLimit) return false;
     const { best, reveals } = this._showdown(this._active(), 'potlimit');
-    this._finish(best, 'potlimit', evaluate(h.players[best[0]].cards).name, reveals);
+    this._finish(best, 'potlimit', true, reveals);
     return true;
   }
 
@@ -469,11 +482,11 @@ export class Table extends EventEmitter {
         this._bet(seat, chaal, 'show');
         this.seats[seat].missed = 0;
         const other = this._active().find((i) => i !== seat);
-        const c = compareHands(h.players[seat].cards, h.players[other].cards);
+        const c = this._mode().compare(h.players[seat].cards, h.players[other].cards, this._ctx());
         const winner = c > 0 ? seat : other; // tie → requester loses
         const reveals = { [seat]: h.players[seat].cards, [other]: h.players[other].cards };
         this._emit({ type: 'show', from: seat, to: other });
-        this._finish([winner], 'show', evaluate(h.players[winner].cards).name, reveals);
+        this._finish([winner], 'show', true, reveals);
         this._changed();
         return;
       }
@@ -529,7 +542,7 @@ export class Table extends EventEmitter {
       const toUser = h.players[to].userId;
       (h.privateReveals[fromUser] ??= {})[to] = h.players[to].cards;
       (h.privateReveals[toUser] ??= {})[from] = h.players[from].cards;
-      loser = compareHands(h.players[from].cards, h.players[to].cards) > 0 ? to : from; // tie → requester
+      loser = this._mode().compare(h.players[from].cards, h.players[to].cards, this._ctx()) > 0 ? to : from; // tie → requester
       this._emit({ type: 'sideshowResult', from, to, outcome, loser });
       this._pack(loser, 'sideshow');
     } else {
