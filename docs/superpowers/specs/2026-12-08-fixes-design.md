@@ -56,7 +56,7 @@ named presets; to be confirmed there).
   it, so one person's typos lock everyone out.
 - Fix: count per **lower-cased username**. 5 wrong PINs → 30 s; each further lockout of the same
   username doubles it (1 min, 2 min, …) up to 15 min. A successful login resets it. The message
-  shows the real wait. Unknown usernames are counted too (same message as a wrong PIN).
+  shows the real wait. Only existing usernames are tracked (an unknown name has no PIN to guess; tracking it would let anyone grow the list).
 
 ### 3. Failed hand save
 
