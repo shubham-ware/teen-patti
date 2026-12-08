@@ -57,6 +57,8 @@
             <button id="m-sound" class="narrow-only">Sound: on</button>
             <button id="m-admin" class="narrow-only" hidden>Admin panel</button>
             <button id="m-mode" hidden>Change mode</button>
+            <button id="m-tip">Tip the dealer</button>
+            <button id="m-levels">Show dealer levels: Off</button>
             <button id="m-sitout">Sit out next hands</button>
             <button id="m-stand">Leave seat</button>
             <button id="m-logout">Log out</button>
@@ -72,7 +74,10 @@
           <div class="felt">
             <div class="felt-logo">TEEN PATTI</div>
             <div class="center">
-              <div class="dealer" id="dealer" aria-hidden="true"><div class="dealer-photo"></div><span class="dealer-tag">DEALER</span></div>
+              <div class="dealer" id="dealer" role="button" tabindex="0" aria-label="Tip the dealer">
+                <div class="dealer-photo riya"></div><span class="dealer-tag">DEALER</span><span class="dealer-lv" hidden></span>
+                <div class="dealer-bubble" id="dealer-bubble" role="status" hidden></div>
+              </div>
               <div class="pot" id="pot">
                 <div class="pot-pile" id="pot-pile"></div>
                 <div class="pot-amt"><small>POT</small><b id="pot-amt">0</b></div>
@@ -155,6 +160,14 @@
     </div>
   </div>
 
+  <div class="tip-backdrop" id="tip-sheet" hidden>
+    <div class="tip-card" role="dialog" aria-label="Tip the dealer">
+      <div class="tip-head"><b id="tip-title">Tip the dealer</b><button class="icon-btn" id="tip-close" aria-label="Close">✕</button></div>
+      <div class="tip-amounts" id="tip-amounts"></div>
+      <p class="tip-hint" id="tip-hint"></p>
+    </div>
+  </div>
+
   <div class="modal" id="mode-modal" hidden>
     <div class="modal-card mode-card">
       <div class="admin-head">
@@ -200,6 +213,20 @@
       </div>
       <h3>Players</h3>
       <div class="admin-users" id="admin-users"></div>
+      <h3>Dealers</h3>
+      <div class="admin-dealers" id="admin-dealers">
+        <p class="dealer-shift-line" id="dealer-shift-line"></p>
+        <div class="dealer-pick">
+          <select id="dealer-pick" aria-label="Next dealer"></select>
+          <button class="btn btn-ghost" id="dealer-pick-go" type="button">Pick next</button>
+          <button class="btn btn-ghost" id="dealer-change" type="button">Change now</button>
+        </div>
+        <div class="dealer-list" id="dealer-list"></div>
+        <form class="dealer-add" id="dealer-add">
+          <input id="dealer-add-name" maxlength="20" placeholder="New dealer name" aria-label="New dealer name" autocomplete="off">
+          <button class="btn btn-gold" type="submit">Add dealer</button>
+        </form>
+      </div>
       <h3>Modes on offer <small>(apply from the next hand)</small></h3>
       <div class="admin-modes" id="admin-modes"></div>
       <h3>Table settings <small>(apply from the next hand)</small></h3>
@@ -209,6 +236,8 @@
         <label>Pot limit (× boot)<input name="potLimitX" type="number" min="4"></label>
         <label>Turn timer (sec)<input name="turnSeconds" type="number" min="10" max="120"></label>
         <label>Starting chips<input name="startingChips" type="number" min="0"></label>
+        <label>Dealer shift (hands)<input name="dealerShiftHands" type="number" min="1" max="100"></label>
+        <label>Tips per dealer level<input name="dealerLevelTips" type="number" min="10" max="1000000"></label>
         <button class="btn btn-gold" type="submit">Save settings</button>
       </form>
     </div>

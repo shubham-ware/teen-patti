@@ -3,6 +3,7 @@ import { flyCardBack, flyChips, confetti, banner, speed, toast, floatEmoji } fro
 import { sfx } from './sound.js';
 import { actionKey } from './action-key.js';
 import { badgeLines } from './mode-text.js';
+import { shownLevel, imageKey } from './dealer-img.js';
 
 const SEATS = 10;
 const $ = (id) => document.getElementById(id);
@@ -13,7 +14,7 @@ const initials = (name) => {
   return (parts.length > 1 ? parts[0][0] + parts[1][0] : String(name).slice(0, 2)).toUpperCase();
 };
 
-export function createTableView({ send, getMe = () => null }) {
+export function createTableView({ send, getMe = () => null, images = null, showLevels = () => false }) {
   const area = $('table-area');
   const seatBox = $('seats');
   const spotBox = $('spots');
@@ -233,6 +234,8 @@ export function createTableView({ send, getMe = () => null }) {
     renderSideshow(v);
     renderFriendly(v);
     renderVote(v);
+    renderDealer(v);
+    renderTip(v);
     updateStatus();
   }
 
@@ -644,6 +647,104 @@ export function createTableView({ send, getMe = () => null }) {
   }
   setInterval(updateStatus, 250);
 
+
+  // ---------- dealer: photo, name tag, level pip, tip sheet, speech bubble ----------
+  const photoEl = dealerEl.querySelector('.dealer-photo');
+  const tagEl = dealerEl.querySelector('.dealer-tag');
+  const lvEl = dealerEl.querySelector('.dealer-lv');
+  const bubbleEl = $('dealer-bubble');
+  const RIYA = { builtin: true };
+  let photoKey = 'builtin';
+  let photoSeq = 0;
+  let bubbleTimer = 0;
+  let dealerBannerUntil = 0;
+
+  function setPhoto(url, isRiya) {
+    // crossfade: a layer with the new image fades in over the old one, then becomes the photo
+    const fade = document.createElement('div');
+    fade.className = `dealer-fade${isRiya ? ' riya' : ''}`;
+    if (!isRiya) fade.style.backgroundImage = `url("${url}")`;
+    photoEl.appendChild(fade);
+    void fade.offsetWidth;
+    fade.classList.add('in');
+    setTimeout(() => {
+      photoEl.classList.toggle('riya', isRiya);
+      photoEl.style.backgroundImage = isRiya ? '' : `url("${url}")`;
+      fade.remove();
+    }, speed(520));
+  }
+
+  async function renderDealer(v) {
+    const d = v.dealer;
+    if (!d) return;
+    tagEl.textContent = d.name;
+    lvEl.hidden = !(d.levels > 1);
+    lvEl.textContent = `Lv ${d.level}`;
+    // a dealer with no uploaded images (or a missing one) shows Riya's photo
+    const level = Math.min(shownLevel(v, showLevels()), d.levels - 1);
+    const src = d.builtin || level < 0 ? RIYA : d;
+    const key = src.builtin ? 'builtin' : imageKey(d, level);
+    if (key === photoKey) return;
+    photoKey = key;
+    const seq = ++photoSeq;
+    const url = src.builtin || !images ? '/img/dealer.jpg' : await images.url(d, level);
+    if (seq !== photoSeq) return;
+    setPhoto(url, src.builtin || url === '/img/dealer.jpg');
+  }
+
+  const tipSheet = $('tip-sheet');
+  const tipBtns = [];
+  function openTip() { tipSheet.hidden = false; if (view) renderTip(view); }
+  function closeTip() { tipSheet.hidden = true; }
+  function renderTip(v) {
+    if (tipSheet.hidden) return;
+    const tip = v.me.tip;
+    $('tip-title').textContent = `Tip ${v.dealer.name}`;
+    const amounts = tip?.amounts ?? [];
+    if (tipBtns.length !== amounts.length) {
+      $('tip-amounts').innerHTML = '';
+      tipBtns.length = 0;
+      for (const a of amounts) {
+        const b = document.createElement('button');
+        b.className = 'btn btn-gold tip-amt';
+        b.dataset.amount = a;
+        b.textContent = fmt(a);
+        b.addEventListener('click', async () => {
+          const r = await send('dealer:tip', { amount: a }); // send() toasts an error from the ack
+          if (r.ok) closeTip();
+        });
+        $('tip-amounts').appendChild(b);
+        tipBtns.push(b);
+      }
+    }
+    for (const b of tipBtns) b.disabled = !tip?.allowed;
+    $('tip-hint').textContent = tip?.allowed ? 'Tips go to the dealer, not the pot.' : (tip?.reason ?? '');
+  }
+  $('tip-close').addEventListener('click', closeTip);
+  tipSheet.addEventListener('click', (e) => { if (e.target === tipSheet) closeTip(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeTip(); });
+  dealerEl.addEventListener('click', openTip);
+  dealerEl.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTip(); } });
+
+  function showBubble(text) {
+    bubbleEl.textContent = text;
+    bubbleEl.hidden = false;
+    bubbleEl.style.animation = 'none';
+    void bubbleEl.offsetWidth;
+    bubbleEl.style.animation = '';
+    clearTimeout(bubbleTimer);
+    bubbleTimer = setTimeout(() => { bubbleEl.hidden = true; }, 2500);
+  }
+
+  /** The tip event: a chip flies from the tipper's seat to the dealer, who answers in a bubble. */
+  function onTip(e) {
+    const seat = view.seats.findIndex((s) => s && s.name === e.name);
+    const from = seat >= 0 ? avatarOf(seat) : null;
+    if (from) flyChips(from, photoEl, e.amount, { count: 1 });
+    sfx.chips();
+    setTimeout(() => showBubble(e.text), from ? speed(450) : 0);
+  }
+
   // ---------- events → animations ----------
   function onEvent(e) {
     if (!view) return;
@@ -656,9 +757,22 @@ export function createTableView({ send, getMe = () => null }) {
       case 'modeChanged':
         toast(`The admin turned that mode off: ${e.modeName ?? e.modeId} from the next hand`);
         break;
+      case 'tip':
+        onTip(e);
+        break;
+      case 'dealerShift':
+        if (!e.sameDealer) { banner('', `${e.dealerName} takes over the table`, 3000); dealerBannerUntil = performance.now() + 3000; }
+        break;
+      case 'dealerLevel':
+        photoEl.classList.remove('level-up');
+        void photoEl.offsetWidth;
+        photoEl.classList.add('level-up');
+        sfx.chips();
+        break;
       case 'handStart':
         dealer = e.dealer;
-        document.getElementById('banner').hidden = true;
+        // dealerShift arrives just before handStart: leave its banner up
+        if (performance.now() > dealerBannerUntil) document.getElementById('banner').hidden = true;
         break;
       case 'deal': {
         const per = 110;
@@ -765,5 +879,5 @@ export function createTableView({ send, getMe = () => null }) {
     }
   }
 
-  return { render, onEvent, layout };
+  return { render, onEvent, layout, openTip };
 }

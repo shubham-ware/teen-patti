@@ -39,6 +39,12 @@ export function logLine(e, name) {
       return 'Vote cancelled';
     case 'modeChanged':
       return `The admin turned that mode off: <b>${esc(e.modeName ?? e.modeId)}</b> from the next hand`;
+    case 'tip':
+      return `${esc(e.name)} tipped ${esc(e.dealerName)} ${fmt(e.amount)}`;
+    case 'dealerShift':
+      return e.sameDealer ? `${esc(e.dealerName)} starts a new shift` : `${esc(e.dealerName)} takes over the table`;
+    case 'dealerLevel':
+      return `${esc(e.dealerName)} reached level ${e.level}`;
     default:
       return null;
   }

@@ -6,6 +6,7 @@ import { logLine } from './log-line.js';
 import { nextModeId } from './mode-text.js';
 import { createStats } from './stats.js';
 import { toast } from './fx.js';
+import { createDealerImages } from './dealer-img.js';
 import { sfx, unlock, isMuted, setMuted } from './sound.js';
 
 const $ = (id) => document.getElementById(id);
@@ -33,8 +34,10 @@ function send(event, payload = {}) {
   });
 }
 
-const table = createTableView({ send, getMe: () => me });
-const admin = createAdmin({ send, getMe: () => me });
+const images = createDealerImages({ getToken: () => store.get('tp-token') });
+const showLevels = () => store.get('tp-dealer-levels') === '1';
+const table = createTableView({ send, getMe: () => me, images, showLevels });
+const admin = createAdmin({ send, getMe: () => me, images, getToken: () => store.get('tp-token') });
 const stats = createStats({ send });
 
 // ---------- login ----------
@@ -280,6 +283,15 @@ function openModeList() {
 $('m-mode').addEventListener('click', () => { if (view?.modes) openModeList(); });
 $('mode-close').addEventListener('click', () => { $('mode-modal').hidden = true; });
 $('mode-modal').addEventListener('click', (e) => { if (e.target === $('mode-modal')) $('mode-modal').hidden = true; });
+
+$('m-tip').addEventListener('click', () => table.openTip());
+const paintLevels = () => { $('m-levels').textContent = `Show dealer levels: ${showLevels() ? 'On' : 'Off'}`; };
+paintLevels();
+$('m-levels').addEventListener('click', () => {
+  store.set('tp-dealer-levels', showLevels() ? '0' : '1');
+  paintLevels();
+  if (view) table.render(view);
+});
 
 const drawer = $('drawer');
 $('btn-board').addEventListener('click', () => drawer.classList.toggle('open'));

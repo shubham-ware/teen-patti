@@ -1,0 +1,53 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { shownLevel, imageKey, createDealerImages } from '../public/js/dealer-img.js';
+
+const riya = { id: 'riya', name: 'Riya', builtin: true, level: 0, levels: 1, versions: [0] };
+const meera = { id: 3, name: 'Meera', builtin: false, level: 2, levels: 3, versions: [5, 6, 7] };
+
+test('shownLevel: off keeps level 0, on follows the dealer level', () => {
+  assert.equal(shownLevel({ dealer: meera }, false), 0);
+  assert.equal(shownLevel({ dealer: meera }, true), 2);
+});
+
+test('imageKey', () => {
+  assert.equal(imageKey(riya, 0), 'builtin');
+  assert.equal(imageKey(meera, 1), '3/1/6');
+});
+
+function fake() {
+  const calls = [];
+  const revoked = [];
+  const fetchFn = async (url, opts) => { calls.push({ url, opts }); return { ok: true, blob: async () => ({ url }) }; };
+  const urls = { create: (b) => `blob:${b.url}`, revoke: (u) => revoked.push(u) };
+  return { calls, revoked, fetchFn, urls };
+}
+
+test('Riya is the public image, no fetch', async () => {
+  const f = fake();
+  const imgs = createDealerImages({ getToken: () => 't', fetchFn: f.fetchFn, urls: f.urls });
+  assert.equal(await imgs.url(riya, 0), '/img/dealer.jpg');
+  assert.equal(f.calls.length, 0);
+});
+
+test('fetches with the Bearer header, caches by key, revokes a replaced version', async () => {
+  const f = fake();
+  const imgs = createDealerImages({ getToken: () => 'tok', fetchFn: f.fetchFn, urls: f.urls });
+  const a = await imgs.url(meera, 1);
+  assert.equal(a, 'blob:/dealer-img/3/1?v=6');
+  assert.equal(f.calls[0].opts.headers.Authorization, 'Bearer tok');
+  assert.equal(await imgs.url(meera, 1), a);
+  assert.equal(f.calls.length, 1);
+  await imgs.url({ ...meera, versions: [5, 9, 7] }, 1);
+  assert.equal(f.calls.length, 2);
+  assert.deepEqual(f.revoked, [a]);
+});
+
+test('a failed fetch falls back to Riya without throwing and is not cached', async () => {
+  let ok = false;
+  const fetchFn = async () => (ok ? { ok: true, blob: async () => ({}) } : { ok: false });
+  const imgs = createDealerImages({ getToken: () => 't', fetchFn, urls: { create: () => 'blob:x', revoke() {} } });
+  assert.equal(await imgs.url(meera, 0), '/img/dealer.jpg');
+  ok = true;
+  assert.equal(await imgs.url(meera, 0), 'blob:x');
+});

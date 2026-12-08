@@ -40,3 +40,11 @@ test('mode names in result lines are escaped; modeChanged falls back to the id',
   assert.equal(logLine({ type: 'modeVoteResult', outcome: 'failed', stayName: '<i>', yes: 1, no: 3 }, name), 'Vote failed (1–3): mode stays <b>&lt;i&gt;</b>');
   assert.equal(logLine({ type: 'modeChanged', modeId: 'classic', reason: 'disabled' }, name), 'The admin turned that mode off: <b>classic</b> from the next hand');
 });
+
+test('dealer lines: tip, shift change, level up; names escaped', () => {
+  assert.equal(logLine({ type: 'tip', name: 'Bilal', dealerName: 'Meera', amount: 50 }, name), 'Bilal tipped Meera 50');
+  assert.equal(logLine({ type: 'dealerShift', dealerName: 'Kavya', sameDealer: false }, name), 'Kavya takes over the table');
+  assert.equal(logLine({ type: 'dealerShift', dealerName: 'Meera', sameDealer: true }, name), 'Meera starts a new shift');
+  assert.equal(logLine({ type: 'dealerLevel', dealerName: 'Meera', level: 2 }, name), 'Meera reached level 2');
+  assert.equal(logLine({ type: 'tip', name: '<b>', dealerName: '<i>', amount: 10 }, name), '&lt;b&gt; tipped &lt;i&gt; 10');
+});
