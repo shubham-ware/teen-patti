@@ -537,7 +537,7 @@ export class Table extends EventEmitter {
     out.pack = true;
     if (chips >= chaal) out.chaal = chaal;
     if (h.stake * 2 <= h.stakeCap && chips >= chaal * 2) out.raise = chaal * 2;
-    if (activeCount === 2 && chips >= chaal) out.show = chaal;
+    if (activeCount === 2 && chips >= 2 * h.stake) out.show = 2 * h.stake; // show costs 2x stake, blind or seen
     if (activeCount >= 3 && p.seen && chips >= chaal && h.players[this._prevActive(seat)].seen) out.sideshow = chaal;
     return out;
   }
@@ -592,8 +592,8 @@ export class Table extends EventEmitter {
       }
       case 'show': {
         if (activeCount !== 2) fail('Show is only allowed when two players remain');
-        if (chips < chaal) fail('Not enough chips');
-        this._bet(seat, chaal, 'show');
+        if (chips < 2 * h.stake) fail('Not enough chips');
+        this._bet(seat, 2 * h.stake, 'show');
         this.seats[seat].missed = 0;
         const other = this._active().find((i) => i !== seat);
         const c = this._mode().compare(h.players[seat].cards, h.players[other].cards, this._ctx());

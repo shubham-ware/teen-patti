@@ -77,7 +77,7 @@ Admins see a ⚙️ button (or open `/admin`):
 - Blind chaal = current stake; seen chaal = 2× stake. **Raise** doubles the stake.
 - **Side-show** (seen players, 3+ left): compare privately with the previous player, who may accept or deny. Lower hand packs; a tie goes against whoever asked.
 - **Friendly show** (free, packed players only): ask any player still in the hand who has seen their own cards to show them to you (blind players can't be asked). They get Accept / Deny (15 s, no answer = deny); the hand and their turn carry on meanwhile. Only you see the cards; the table only sees who asked whom and the answer. One ask per player per hand, one open ask at a time.
-- **Show** when two remain: either player pays their chaal; hands revealed to all; a tie goes against whoever asked.
+- **Show** when two remain: costs 2× stake, blind or seen; hands revealed to all; a tie goes against whoever asked.
 - Chaal limit (default 128× boot) stops raises; pot limit (default 1024× boot) forces a showdown among everyone left, ties split the pot.
 - Hand ranking: Trail › Pure sequence › Sequence › Color › Pair › High card. A-K-Q is the top sequence, A-2-3 second.
 - 30 s turn timer; running out packs you. Two timed-out hands in a row → sitting out (tap "I'm back").
