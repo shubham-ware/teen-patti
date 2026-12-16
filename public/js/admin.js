@@ -29,7 +29,9 @@ export function createAdmin({ send, getMe, images, getToken }) {
     const btn = $('admin-close-table');
     if (!btn.classList.contains('armed')) { btn.classList.add('armed'); btn.textContent = 'Tap again to close'; return; }
     const r = await send('admin:closeTable', { tableId });
-    if (r.ok) { toast('Closing the table'); tableId = MAIN; }
+    // A table paused after a failed save closes once Resume saves its hand: the panel stays on it for that.
+    if (r.ok && r.waitsForResume) toast('Closes after you press Resume on this table');
+    else if (r.ok) { toast('Closing the table'); tableId = MAIN; }
     refresh();
   });
 
@@ -204,8 +206,10 @@ export function createAdmin({ send, getMe, images, getToken }) {
   function renderModes(modes) {
     // global list: what can be offered anywhere
     renderChecklist($('admin-modes'), modes, (m) => m.global, () => false, async (enabled) => send('admin:modes', { enabled }));
-    // this table's own list: a mode off globally is shown off and can't be ticked
-    renderChecklist($('admin-table-modes'), modes, (m) => m.global && m.enabled, (m) => !m.global, async (enabled) => send('admin:tableModes', { tableId, enabled }));
+    // this table's own list: a mode off globally is shown off and can't be ticked, but the table keeps its own
+    // flag for it (sent back unchanged), so turning the mode on globally again brings it back here
+    const ownOff = modes.filter((m) => !m.global && m.enabled).map((m) => m.id);
+    renderChecklist($('admin-table-modes'), modes, (m) => m.global && m.enabled, (m) => !m.global, async (enabled) => send('admin:tableModes', { tableId, enabled: [...enabled, ...ownOff] }));
   }
 
   function renderChecklist(box, modes, isOn, isDisabled, save) {
@@ -225,7 +229,6 @@ export function createAdmin({ send, getMe, images, getToken }) {
       box.appendChild(label);
     }
     box.onchange = async () => {
-      // a mode that is off globally isn't in this table's list either way, so only ticked boxes are sent
       const enabled = [...box.querySelectorAll('input:checked')].map((i) => i.value);
       const r = await save(enabled);
       if (r.ok) toast('Modes updated');

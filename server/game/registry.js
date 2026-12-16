@@ -25,7 +25,7 @@ export class TableRegistry extends EventEmitter {
     this.timing = timing;
     this.random = random;
     this.handCounter = db.maxHandId(); // hand numbers are shared, so two tables never deal the same one
-    this.entries = new Map(); // id -> { table, desk, own (enabled modes as set), createdBy, emptySince, closing, closed }
+    this.entries = new Map(); // id -> { table, desk, own (enabled modes as set), createdBy, idleSince, closing, closed }
     for (const row of db.listTables()) this._load(row);
     this.idleTimer = null;
     this._armIdleCheck();
@@ -188,7 +188,8 @@ export class TableRegistry extends EventEmitter {
     });
     table.id = id;
     table.name = row.name;
-    const e = { table, desk, own: row.enabledModes, createdBy: row.createdBy, emptySince: this.clock.now(), closing: false, closed: false };
+    // idleSince: when the table was last left with nobody playing at it (null: in use). See _trackIdle.
+    const e = { table, desk, own: row.enabledModes, createdBy: row.createdBy, idleSince: this.clock.now(), closing: false, closed: false };
     this.entries.set(id, e);
 
     desk.on('state', () => this._save(id, { dealerShift: desk.snapshot() }, 'the dealer shift'));
@@ -197,7 +198,7 @@ export class TableRegistry extends EventEmitter {
     table.on('handEnd', (r) => this.emit('table:handEnd', id, r));
     table.on('change', () => {
       if (e.closed) return;
-      this._trackEmpty(e);
+      this._trackIdle(e); // a seat's connected or sitting-out flag changing comes here too
       this.emit('table:change', id);
       this.emit('changed');
       this._maybeClose(id);
@@ -212,10 +213,12 @@ export class TableRegistry extends EventEmitter {
     }
   }
 
-  _trackEmpty(e) {
-    const empty = e.table.seatedUserIds().length === 0 && !e.table.handInPlay();
-    if (!empty) e.emptySince = null;
-    else if (e.emptySince === null) e.emptySince = this.clock.now();
+  /** Idle: no hand in play, and no seat whose player is both connected and not sitting out. */
+  _trackIdle(e) {
+    const { table } = e;
+    const idle = !table.handInPlay() && !table.seats.some((s) => s && s.connected && !s.sittingOut);
+    if (!idle) e.idleSince = null;
+    else if (e.idleSince === null) e.idleSince = this.clock.now();
   }
 
   _maybeClose(id) {
@@ -244,12 +247,20 @@ export class TableRegistry extends EventEmitter {
 
   _armIdleCheck() {
     this.idleTimer = this.clock.setTimeout(() => {
-      const now = this.clock.now();
-      for (const [id, e] of [...this.entries]) {
-        if (id === MAIN_TABLE_ID || e.emptySince === null || e.table.paused === 'saveFailed') continue;
-        if (now - e.emptySince >= IDLE_CLOSE_MS) this._close(id);
+      try {
+        const now = this.clock.now();
+        for (const [id, e] of [...this.entries]) {
+          if (id === MAIN_TABLE_ID || e.idleSince === null || e.table.paused === 'saveFailed') continue;
+          if (now - e.idleSince < IDLE_CLOSE_MS) continue;
+          try {
+            this._close(id); // stands everyone (between hands: their chips are saved) and ends their sessions
+          } catch (err) {
+            console.error(`[teen-patti] closing idle table ${id} failed`, err); // a listener threw; the table is closed
+          }
+        }
+      } finally {
+        this._armIdleCheck();
       }
-      this._armIdleCheck();
     }, IDLE_CHECK_MS);
   }
 }

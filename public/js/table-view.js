@@ -14,7 +14,8 @@ const initials = (name) => {
   return (parts.length > 1 ? parts[0][0] + parts[1][0] : String(name).slice(0, 2)).toUpperCase();
 };
 
-export function createTableView({ send, getMe = () => null, images = null, showLevels = () => false }) {
+/** onScreen(): is the table shown the one the page is on? False while another table's screen waits to be replaced. */
+export function createTableView({ send, getMe = () => null, images = null, showLevels = () => false, onScreen = () => true }) {
   const area = $('table-area');
   const seatBox = $('seats');
   const spotBox = $('spots');
@@ -52,7 +53,8 @@ export function createTableView({ send, getMe = () => null, images = null, showL
       <button class="sit-btn" hidden>SIT</button>
       <div class="empty-dot" hidden></div>
       <button class="kick-btn" hidden title="Remove this player from the table">✕</button>`;
-    seat.querySelector('.sit-btn').addEventListener('click', () => send('sit', { seat: i }));
+    // The table on screen goes with it: the server refuses a tap meant for a table this tab has since left.
+    seat.querySelector('.sit-btn').addEventListener('click', () => { if (view && onScreen()) send('sit', { seat: i, tableId: view.tableId }); });
     const kick = seat.querySelector('.kick-btn');
     let disarm = 0;
     const resetKick = () => { clearTimeout(disarm); kick.classList.remove('armed'); kick.textContent = '✕'; };
@@ -520,7 +522,9 @@ export function createTableView({ send, getMe = () => null, images = null, showL
     for (let i = 0; i < SEATS; i++) {
       const s = v.seats[i];
       if (!s?.inHand || s.packed) continue;
-      who.appendChild(btn(s.name, `back · ${fmt(presets[betPick])}`, 'btn-blue', () => send('sideBet', { seat: i, amount: presets[betPick] })));
+      who.appendChild(btn(s.name, `back · ${fmt(presets[betPick])}`, 'btn-blue', () => {
+        if (view && onScreen()) send('sideBet', { seat: i, amount: presets[betPick], tableId: view.tableId });
+      }));
     }
     box.append(head, amounts, who);
     actionBar.appendChild(box);
@@ -833,16 +837,6 @@ export function createTableView({ send, getMe = () => null, images = null, showL
       case 'sideBet':
         toast(`${e.name} backed ${nameOf(e.seat)} with ${fmt(e.amount)} · side pool ${fmt(e.pool)}`);
         break;
-      case 'sideBetResult': {
-        const mine = e.bets.find((b) => b.userId === getMe()?.id);
-        if (!mine) break;
-        setTimeout(() => {
-          if (e.refunded) toast(`Nobody backed the winner: your ${fmt(mine.amount)} side-bet is returned`);
-          else if (mine.net > 0) { toast(`Your side-bet won ${fmt(mine.net)}!`); sfx.win(); }
-          else toast(`Your side-bet on ${nameOf(mine.seat)} lost ${fmt(mine.amount)}`, 'err');
-        }, speed(1200));
-        break;
-      }
       case 'reaction':
         floatEmoji(avatarOf(e.seat), e.emoji);
         break;

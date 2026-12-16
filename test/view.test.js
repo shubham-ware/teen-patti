@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildView } from '../server/game/view.js';
-import { setup } from './helpers.js';
+import { setup, fakeClock, SETTINGS } from './helpers.js';
+import { Table, COUNTDOWN_MS, RESULT_MS } from '../server/game/table.js';
 
 test('own cards hidden until seen, then visible only to me', () => {
   const { table } = setup(3);
@@ -118,4 +119,21 @@ test('joker card and wild ranks are public', () => {
   const c = buildView(setup(3).table, null);
   assert.equal(c.joker, null);
   assert.deepEqual(c.wildRanks, []);
+});
+
+test('a table shows no hand number before its own first hand, then its own number', () => {
+  let counter = 41; // the shared counter: other tables have dealt up to hand 41
+  const clock = fakeClock();
+  const table = new Table({ settings: SETTINGS, clock, handNumber: counter, nextHandNumber: () => ++counter });
+  assert.equal(buildView(table, null).handNumber, null);
+  table.sit('a', 'A', 10000, 0);
+  table.sit('b', 'B', 10000, 1);
+  assert.equal(buildView(table, null).handNumber, null);
+  clock.advance(COUNTDOWN_MS);
+  assert.equal(buildView(table, null).handNumber, 42);
+  table.act(table.hand.players[table.hand.turn].userId, { type: 'pack', seq: table.hand.seq });
+  clock.advance(RESULT_MS); // the hand is over: its number stays up until the next deal
+  assert.equal(table.hand, null);
+  assert.equal(buildView(table, null).handNumber, 42);
+  table.destroy();
 });

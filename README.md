@@ -52,9 +52,9 @@ The health check is `/healthz`.
 ## Lobby and tables
 
 - **The lobby** is at `/`: every open table with its name, mode, boot and seats filled. Tap one to go to it; each table has its own link, `/t/<id>`, which you can share. The main table (id 1) is always there.
-- **Create a table** from the lobby: a name (1–24 characters) and a boot of 10, 50, 100, 500 or 1000. Each player can have one open table at a time, and there can be 20 tables at most. A table you create closes by itself after 10 minutes with nobody at it (the main table never closes).
+- **Create a table** from the lobby: a name (1–24 characters), the starting mode (any the admin has on offer) and a boot of 10, 50, 100, 500 or 1000. Each player can have one open table at a time, and there can be 20 tables at most. A table you create closes by itself after 10 minutes with nobody playing at it: no hand on, and nobody seated who is both connected and not sitting out (anyone still seated stands up with their chips). The main table never closes. No table can be created while the server is restarting.
 - **One seat at a time:** you sit at one table only. To sit at another table you move there with your chips; finish your hand or pack first.
-- **Away alerts:** if you are watching another table or tab, you get an alert when it is your turn or someone asks you for a side-show, with a button to jump back.
+- **Away alerts:** when you are on the lobby or looking at another table, a banner tells you when it is your turn at your table or someone there asks you for a side-show, with a button to jump back. It doesn't show on that table's own screen.
 
 ## At the table
 

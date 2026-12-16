@@ -184,3 +184,32 @@ test('a failed save names its table; Resume during a restart saves it without de
   assert.equal(two.phase, 'waiting');
   assert.deepEqual(await drained, { cancelled: false });
 });
+
+test('closing a table paused after a failed save says it waits for Resume, then closes on Resume', async (t) => {
+  t.mock.method(console, 'error', () => {}); // the failed save is logged; expected here
+  const { app, admin, rest: [c, d], t2 } = await setup('Cy', 'Di');
+  for (const s of [c, d]) await call(s, 'table:open', { tableId: t2 });
+  const real = app.db.applyHandResult;
+  app.db.applyHandResult = () => { throw new Error('disk full'); };
+  await seatAndDeal([c, d]);
+  const two = app.tables.get(t2);
+  await packCurrent([c, d], two);
+  await until(() => two.paused === 'saveFailed');
+  assert.deepEqual(await call(admin, 'admin:closeTable', { tableId: t2 }), { ok: true, waitsForResume: true });
+  assert.equal(app.tables.get(t2), two);
+  app.db.applyHandResult = real;
+  assert.equal((await call(admin, 'admin:resume', { tableId: t2 })).ok, true);
+  await until(() => app.tables.get(t2) === null);
+});
+
+test('a table\'s own flag for a globally-off mode survives a per-table save that sends it back', async () => {
+  const { app, admin, t2 } = await setup();
+  await call(admin, 'admin:modes', { enabled: ['ak47', 'joker'] }); // muflis off globally; table 2 still has it in its own list
+  // What the panel sends: the ticked boxes plus the table's own flags for modes that are off globally.
+  assert.deepEqual(await call(admin, 'admin:tableModes', { tableId: t2, enabled: ['classic', 'ak47', 'muflis'] }), {
+    ok: true, enabled: ['classic', 'muflis', 'ak47'],
+  });
+  await call(admin, 'admin:modes', { enabled: ['muflis', 'ak47', 'joker'] });
+  assert.deepEqual(app.tables.get(t2).enabledModes, ['classic', 'muflis', 'ak47']);
+  assert.equal((await call(admin, 'admin:closeTable', { tableId: t2 })).waitsForResume, false);
+});

@@ -49,3 +49,13 @@ test('healthz is 200 normally', async () => {
   const r = await fetch(`${base}/healthz`);
   assert.equal(r.status, 200);
 });
+
+test('no table can be created while the server drains', async () => {
+  const { app, users } = await start();
+  const [a] = await users('Riya');
+  await app.drain({ maxMs: 1000 });
+  assert.deepEqual(await call(a, 'table:create', { name: 'Late', boot: 10 }), {
+    ok: false, error: 'Server restarting — try again in a minute',
+  });
+  assert.deepEqual(app.tables.ids(), [1]);
+});

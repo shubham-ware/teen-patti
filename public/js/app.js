@@ -5,7 +5,7 @@ import { createAdmin } from './admin.js';
 import { logLine } from './log-line.js';
 import { nextModeId } from './mode-text.js';
 import { createStats } from './stats.js';
-import { toast } from './fx.js';
+import { toast, speed } from './fx.js';
 import { createDealerImages } from './dealer-img.js';
 import { parseRoute } from './route.js';
 import { createLobby } from './lobby.js';
@@ -38,7 +38,9 @@ function send(event, payload = {}) {
 
 const images = createDealerImages({ getToken: () => store.get('tp-token') });
 const showLevels = () => store.get('tp-dealer-levels') === '1';
-const table = createTableView({ send, getMe: () => me, images, showLevels });
+// A seat or side-bet tap counts only once the screen shows the table the page is on (see openRoute).
+const onScreen = () => route.view === 'table' && route.tableId === tableOnScreen;
+const table = createTableView({ send, getMe: () => me, images, showLevels, onScreen });
 const admin = createAdmin({ send, getMe: () => me, images, getToken: () => store.get('tp-token') });
 const stats = createStats({ send });
 const lobby = createLobby({ send, getMe: () => me, onOpenTable: (id) => go(`/t/${id}`) });
@@ -114,6 +116,18 @@ function paintAway() {
 }
 $('away-go').addEventListener('click', () => go(`/t/${awayTableId}`));
 $('btn-tables').addEventListener('click', () => go('/'));
+
+/** Your side-bet's result, at whichever table it was and wherever you are now. */
+function sideBetToast(e) {
+  const mine = e.bets.find((b) => b.userId === me?.id);
+  if (!mine) return;
+  const at = e.tableId != null && e.tableId !== tableOnScreen ? ` at ${e.tableName}` : '';
+  setTimeout(() => {
+    if (e.refunded) toast(`Nobody backed the winner${at}: your ${fmt(mine.amount)} side-bet is returned`);
+    else if (mine.net > 0) { toast(`Your side-bet${at} won ${fmt(mine.net)}!`); sfx.win(); }
+    else toast(`Your side-bet on ${mine.seatName ?? 'them'}${at} lost ${fmt(mine.amount)}`, 'err');
+  }, speed(1200));
+}
 
 // ---------- login ----------
 let registering = false;
@@ -192,6 +206,9 @@ function connect(token) {
     updateMenu();
   });
   socket.on('event', (e) => {
+    if (e.type === 'sideBetResult') sideBetToast(e);
+    // Sent to you alone (it names its table): a side-bet result from a table you have left shows as the toast only.
+    if (e.tableId != null && e.tableId !== tableOnScreen) return;
     table.onEvent(e);
     addLog(e);
   });

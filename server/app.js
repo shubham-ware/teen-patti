@@ -228,7 +228,6 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
   const tipTimers = new Set();
   const pendingState = new Set(); // table ids with a state push queued for the end of this tick
   const lastSeated = new Map(); // tableId -> user ids seated at its last push: they get one more `me` after standing
-  /** Each watcher gets the table as they may see it; everyone seated there (or just gone) gets their `me`. */
   const awayPrompts = new Map(); // tableId -> Map(userId -> { key, kind }) of the alerts last sent
   /** Who is being waited on at this table: the target of a side-show request, else the player whose turn it is. */
   const promptsFor = (table) => {
@@ -263,6 +262,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     if (next.size) awayPrompts.set(table.id, next);
     else awayPrompts.delete(table.id);
   };
+  /** Each watcher gets the table as they may see it; everyone seated there (or just gone) gets their `me`. */
   const pushState = (tableId) => {
     const table = registry.get(tableId);
     if (!table) return;
@@ -293,6 +293,11 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       // The player may be watching another table by now.
       io.to(`user:${e.userId}`).emit('event', e);
       io.to(room).except(`user:${e.userId}`).emit('event', e);
+    } else if (e.type === 'sideBetResult') {
+      // A bettor may have gone to the lobby or another table: theirs says which table it is from.
+      const bettors = e.bets.map((b) => `user:${b.userId}`);
+      io.to(bettors).emit('event', { ...e, tableId, tableName: registry.name(tableId) });
+      io.to(room).except(bettors).emit('event', e);
     } else io.to(room).emit('event', e);
   });
   registry.on('closed', (tableId) => {
@@ -429,9 +434,13 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       if (set?.size === 0) watchers.delete(tid);
       socket.data.tableId = null;
     };
-    /** The table this socket watches: where `sit` and `sideBet` go. */
-    const watched = () => {
+    /**
+     * The table this socket watches: where `sit` and `sideBet` go. `tableId` is the table on the client's screen:
+     * a tap on a screen that is being replaced must not land at the table opened since (none given: not checked).
+     */
+    const watched = (tableId) => {
       if (socket.data.tableId === null) throw new Error('Open a table first');
+      if (tableId != null && Number(tableId) !== socket.data.tableId) throw new Error('That table has changed — try again');
       const t = registry.get(socket.data.tableId);
       if (!t) throw new Error('That table has closed');
       return t;
@@ -461,10 +470,14 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       const modes = db.getEnabledModes().map((mid) => ({ id: mid, name: modeById(mid).name }));
       return { tables: registry.list(), modes };
     });
-    on('table:create', ({ name, modeId, boot }) => ({ tableId: registry.create({ name, modeId, boot, createdBy: id }) }));
+    on('table:create', ({ name, modeId, boot }) => {
+      // It would deal hands while every other table is paused for the restart.
+      if (draining) throw new Error('Server restarting — try again in a minute');
+      return { tableId: registry.create({ name, modeId, boot, createdBy: id }) };
+    });
 
-    on('sit', ({ seat }) => {
-      const table = watched();
+    on('sit', ({ seat, tableId }) => {
+      const table = watched(tableId);
       if (table.paused === 'closing') throw new Error('This table is closing');
       const from = registry.seatedTableOf(id);
       if (from === table) throw new Error('You are already seated');
@@ -494,8 +507,8 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       const u = db.getUser(stats.id);
       return { stats: { ...stats, chips: liveChips(u) } }; // a seated player's chips include the hand in play
     });
-    on('sideBet', ({ seat, amount }) => {
-      const table = watched();
+    on('sideBet', ({ seat, amount, tableId }) => {
+      const table = watched(tableId);
       // A seat anywhere, one they are leaving included: the bet is settled from the saved balance, which
       // doesn't hold their seat's chips.
       if (hasAnySeat(id)) throw new Error('Only people watching can place side-bets');
@@ -557,7 +570,9 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     });
     on('admin:closeTable', ({ tableId }) => {
       requireAdmin(socket);
-      registry.requestClose(adminTable(tableId).id);
+      const table = adminTable(tableId);
+      registry.requestClose(table.id);
+      return { waitsForResume: table.paused === 'saveFailed' }; // it closes once Resume saves its hand
     });
     on('admin:addChips', ({ userId, amount }) => {
       requireAdmin(socket);

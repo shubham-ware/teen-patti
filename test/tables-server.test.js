@@ -376,3 +376,40 @@ test('the session summary reaches a player who moved', async () => {
   await until(() => b.events.some((e) => e.type === 'sessionEnd'));
   assert.equal(app.table.seatOf(a.me.id), null);
 });
+
+test('a sit or side-bet aimed at a table this socket no longer watches is refused', async () => {
+  const { users, app } = await start();
+  const [a, b, c, d] = await users('Ana', 'Ben', 'Cy', 'Di');
+  const t2 = app.tables.create({ name: 'Two', createdBy: null });
+  // Ana was looking at table 2, then opened table 1: a late tap on table 2's screen must not land at table 1.
+  await call(a, 'table:open', { tableId: t2 });
+  await call(a, 'table:open', { tableId: 1 });
+  assert.deepEqual(await call(a, 'sit', { seat: 0, tableId: t2 }), { ok: false, error: 'That table has changed — try again' });
+  assert.equal(app.table.seatOf(a.me.id), null);
+  assert.equal(app.tables.get(t2).seatOf(a.me.id), null);
+  await seatAndDeal([b, c]);
+  assert.deepEqual(await call(d, 'sideBet', { seat: 0, amount: 10, tableId: t2 }), { ok: false, error: 'That table has changed — try again' });
+  assert.equal(app.table.hand.sideBets[d.me.id], undefined);
+  // The table on screen, or none named (older clients): accepted.
+  assert.equal((await call(d, 'sideBet', { seat: 0, amount: 10, tableId: 1 })).ok, true);
+  assert.equal((await call(a, 'sit', { seat: 5, tableId: 1 })).ok, true);
+});
+
+test('a side-bettor gets the result wherever they are, once', async () => {
+  const { users, app } = await start();
+  const [a, b, c, d] = await users('Ana', 'Ben', 'Cy', 'Di');
+  await seatAndDeal([a, b]);
+  assert.equal((await call(c, 'sideBet', { seat: 0, amount: 10 })).ok, true);
+  assert.equal((await call(d, 'sideBet', { seat: 1, amount: 20 })).ok, true);
+  await call(c, 'lobby:open', {}); // Cy left for the lobby; Di keeps watching
+  await packCurrent([a, b], app.table);
+  const results = (s) => s.events.filter((e) => e.type === 'sideBetResult');
+  await until(() => results(c).length && results(d).length && results(a).length);
+  await sleep(50);
+  assert.equal(results(c).length, 1);
+  assert.equal(results(d).length, 1);
+  assert.equal(results(a).length, 1);
+  assert.equal(results(c)[0].tableId, 1);
+  assert.equal(results(c)[0].tableName, 'Main table');
+  assert.ok(results(c)[0].bets.every((x) => typeof x.seatName === 'string'));
+});

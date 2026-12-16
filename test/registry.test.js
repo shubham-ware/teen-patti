@@ -121,6 +121,60 @@ test('a table with someone seated, or a hand in play, does not close', () => {
   assert.equal(reg.get(id), null);
 });
 
+test('a created table whose only player is disconnected closes after 10 minutes, ending their session', () => {
+  const ends = [];
+  reg.on('table:event', (x, e) => { if (e.type === 'sessionEnd') ends.push([x, e.userId]); });
+  const id = reg.create({ name: 'Friday', createdBy: u1 });
+  sit(reg.get(id), u1);
+  clock.advance(5 * 60_000);
+  reg.get(id).setConnected(u1, false);
+  clock.advance(9 * 60_000);
+  assert.ok(reg.get(id));
+  clock.advance(2 * 60_000);
+  assert.equal(reg.get(id), null);
+  assert.deepEqual(ends, [[id, u1]]);
+});
+
+test('a created table whose only player sits out closes after 10 minutes', () => {
+  const id = reg.create({ name: 'Friday', createdBy: u1 });
+  sit(reg.get(id), u1);
+  reg.get(id).setSittingOut(u1, true);
+  clock.advance(9 * 60_000);
+  assert.ok(reg.get(id));
+  clock.advance(2 * 60_000);
+  assert.equal(reg.get(id), null);
+});
+
+test('a connected player who is not sitting out keeps a created table open; coming back resets the wait', () => {
+  const id = reg.create({ name: 'Friday', createdBy: u1 });
+  sit(reg.get(id), u1);
+  clock.advance(30 * 60_000);
+  assert.ok(reg.get(id));
+  reg.get(id).setConnected(u1, false);
+  clock.advance(9 * 60_000);
+  reg.get(id).setConnected(u1, true); // back: the table is in use again
+  clock.advance(9 * 60_000);
+  reg.get(id).setSittingOut(u1, true);
+  clock.advance(9 * 60_000);
+  reg.get(id).setSittingOut(u1, false);
+  clock.advance(30 * 60_000);
+  assert.ok(reg.get(id));
+});
+
+test('a close listener that throws stops neither the idle close nor the next checks', (t) => {
+  t.mock.method(console, 'error', () => {}); // the throw is logged; expected here
+  const closed = [];
+  reg.on('closed', (id) => { closed.push(id); if (closed.length === 1) throw new Error('listener broke'); });
+  const a = reg.create({ name: 'A', createdBy: u1 });
+  const b = reg.create({ name: 'B', createdBy: u2 });
+  clock.advance(IDLE_CLOSE_MS + 60_000); // must not throw out of the timer
+  assert.deepEqual(closed, [a, b]);
+  const c = reg.create({ name: 'C', createdBy: u3 });
+  clock.advance(IDLE_CLOSE_MS + 60_000);
+  assert.deepEqual(closed, [a, b, c]);
+  assert.equal(console.error.mock.callCount(), 1);
+});
+
 test('a table paused after a failed save never idle-closes', () => {
   const id = reg.create({ name: 'Friday', createdBy: u1 });
   reg.get(id).setPaused('saveFailed');

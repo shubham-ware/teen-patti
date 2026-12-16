@@ -44,6 +44,7 @@ export class Table extends EventEmitter {
     this.deckFn = deckFn;
     this.handNumber = handNumber;
     this.nextHandNumber = nextHandNumber; // shared counter across tables (the registry's); else this table counts on its own
+    this.dealtHere = false; // has this table dealt a hand? Until then handNumber is another table's
     this.seats = Array(MAX_SEATS).fill(null);
     this.phase = 'waiting'; // waiting | countdown | playing | result
     this.hand = null;
@@ -298,6 +299,7 @@ export class Table extends EventEmitter {
     const dealer = this.lastDealer === null ? eligible[0] : this._nextIn(eligible, this.lastDealer);
     this.lastDealer = dealer;
     this.handNumber = this.nextHandNumber ? this.nextHandNumber() : this.handNumber + 1;
+    this.dealtHere = true;
     const deck = this.deckFn();
     const order = [];
     for (let i = this._nextIn(eligible, dealer); order.length < eligible.length; i = this._nextIn(eligible, i)) order.push(i);
@@ -754,7 +756,7 @@ export class Table extends EventEmitter {
     const results = bets.map((b) => {
       const got = payout.get(b) ?? 0;
       deltas[b.userId] = got - b.amount;
-      return { userId: b.userId, name: b.name, seat: b.seat, amount: b.amount, payout: got, net: got - b.amount };
+      return { userId: b.userId, name: b.name, seat: b.seat, seatName: this.seats[b.seat]?.name ?? null, amount: b.amount, payout: got, net: got - b.amount };
     });
     return { deltas, summary: { pool, refunded: !backed, bets: results } };
   }
