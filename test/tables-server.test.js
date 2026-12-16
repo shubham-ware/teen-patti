@@ -200,3 +200,179 @@ test('drain waits for hands at every table', async () => {
   await done;
   assert.deepEqual(result, { cancelled: false });
 });
+
+/** The players at `table` play chaal until it is `seat`'s turn, which then packs. */
+const packAt = async (socks, table, seat) => {
+  while (table.hand.turn !== seat) {
+    const r = await call(socks[table.hand.turn], 'act', { type: 'chaal', seq: table.hand.seq });
+    assert.equal(r.ok, true, r.error);
+  }
+  const r = await call(socks[seat], 'act', { type: 'pack', seq: table.hand.seq });
+  assert.equal(r.ok, true, r.error);
+};
+
+test('moving between hands carries your chips and leaves the old seat', async () => {
+  const { users, app } = await start();
+  const [a] = await users('Ana');
+  const aId = a.me.id;
+  const t2 = app.tables.create({ name: 'Two', createdBy: null });
+  assert.equal((await call(a, 'sit', { seat: 0 })).ok, true);
+  await call(a, 'table:open', { tableId: t2 });
+  assert.equal((await call(a, 'sit', { seat: 0 })).ok, true);
+  assert.equal(app.table.seatOf(aId), null);
+  assert.equal(app.tables.get(t2).seats[0].chips, 10000);
+  await until(() => a.me.tableId === t2);
+  // Another seat at the table you sit at: already seated.
+  assert.deepEqual(await call(a, 'sit', { seat: 1 }), { ok: false, error: 'You are already seated' });
+});
+
+test('moving mid-hand is refused and the hand is untouched', async () => {
+  const { users, app } = await start();
+  const [a, b] = await users('Ana', 'Ben');
+  const t2 = app.tables.create({ name: 'Two', createdBy: null });
+  await seatAndDeal([a, b]);
+  await call(a, 'table:open', { tableId: t2 });
+  assert.deepEqual(await call(a, 'sit', { seat: 0 }), { ok: false, error: 'Finish or pack your hand at Main table first' });
+  assert.equal(app.table.hand.players[0].packed, false);
+  assert.equal(app.table.seatOf(a.me.id), 0);
+  assert.equal(app.tables.get(t2).seatOf(a.me.id), null);
+});
+
+test('after packing, you move with your seat chips and the old hand still saves', async () => {
+  const { users, app } = await start();
+  const socks = await users('Ana', 'Ben', 'Cy');
+  const [a] = socks;
+  const aId = a.me.id;
+  const t2 = app.tables.create({ name: 'Two', createdBy: null });
+  await seatAndDeal(socks); // 3 players: the hand goes on after Ana packs
+  await packAt(socks, app.table, 0);
+  await call(a, 'table:open', { tableId: t2 });
+  assert.equal((await call(a, 'sit', { seat: 0 })).ok, true);
+  const seatChips = app.tables.get(t2).seats[0].chips;
+  assert.equal(seatChips, 10000 - 10); // boot already taken
+  assert.equal(app.table.seats[0].leaving, true);
+  assert.equal(app.table.phase, 'playing');
+  await packAt(socks, app.table, app.table.hand.turn === 1 ? 1 : 2); // the hand ends at table 1 and saves
+  await until(() => app.db.getUser(aId).chips === seatChips);
+  await until(() => app.table.seatOf(aId) === null);
+});
+
+test('a leaving seat carries its chips to the next table, and blocks side-bets', async () => {
+  const { users, app } = await start();
+  const socks = await users('Ana', 'Ben', 'Cy');
+  const [a] = socks;
+  const aId = a.me.id;
+  const t2 = app.tables.create({ name: 'Two', createdBy: null });
+  await seatAndDeal(socks);
+  await packAt(socks, app.table, 0);
+  assert.equal((await call(a, 'stand', {})).ok, true);
+  assert.equal(app.table.seats[0].leaving, true);
+  const leavingChips = app.table.seats[0].chips;
+  await call(a, 'table:open', { tableId: t2 });
+  assert.deepEqual(await call(a, 'sideBet', { seat: 1, amount: 10 }), { ok: false, error: 'Only people watching can place side-bets' });
+  assert.equal((await call(a, 'sit', { seat: 0 })).ok, true);
+  assert.equal(app.tables.get(t2).seats[0].chips, leavingChips);
+  await packAt(socks, app.table, app.table.hand.turn === 1 ? 1 : 2);
+  await until(() => app.db.getUser(aId).chips === app.tables.get(t2).seats[0].chips);
+});
+
+test('leaving seats at two tables: both unsettled pots count toward the next seat', async () => {
+  const { users, app } = await start();
+  const one = await users('Ana', 'Ben', 'Cy');
+  const [a] = one;
+  const aId = a.me.id;
+  const t2 = app.tables.create({ name: 'Two', createdBy: null });
+  const t3 = app.tables.create({ name: 'Three', createdBy: null });
+  const two = app.tables.get(t2);
+  const [d, e] = await users('Di', 'Ed');
+  for (const s of [d, e]) await call(s, 'table:open', { tableId: t2 });
+  await seatAndDeal(one);
+  await packAt(one, app.table, 0);
+  await call(a, 'stand', {}); // leaving at table 1 with 9990
+  await call(a, 'table:open', { tableId: t2 });
+  await seatAndDeal([a, d, e]);
+  await packAt([a, d, e], two, 0);
+  await call(a, 'stand', {}); // leaving at table 2 with 9980
+  assert.equal(two.seats[0].chips, 10000 - 20);
+  await call(a, 'table:open', { tableId: t3 });
+  assert.equal((await call(a, 'sit', { seat: 0 })).ok, true);
+  assert.equal(app.tables.get(t3).seats[0].chips, 10000 - 20);
+  await packAt(one, app.table, app.table.hand.turn === 1 ? 1 : 2);
+  await packAt([a, d, e], two, two.hand.turn === 1 ? 1 : 2);
+  await until(() => app.db.maxHandId() === 2);
+  assert.equal(app.db.getUser(aId).chips, 10000 - 20);
+});
+
+test('a hand settled after leaving a seat counts toward the next seat', async () => {
+  const { users, app } = await start();
+  const one = await users('Ana', 'Ben', 'Cy');
+  const [a] = one;
+  const aId = a.me.id;
+  const t2 = app.tables.create({ name: 'Two', createdBy: null });
+  const t3 = app.tables.create({ name: 'Three', createdBy: null });
+  const two = app.tables.get(t2);
+  const [d] = await users('Di');
+  await call(d, 'table:open', { tableId: t2 });
+  await seatAndDeal(one);
+  await packAt(one, app.table, 0);
+  await call(a, 'stand', {}); // leaving at table 1: 10 in its pot, not settled yet
+  await call(a, 'table:open', { tableId: t2 });
+  await seatAndDeal([a, d]);
+  await packAt([a, d], two, 1); // Ana wins Di's 10 at table 2, saved at once
+  await call(d, 'stand', {});
+  await until(() => two.phase === 'waiting');
+  await call(a, 'stand', {}); // between hands: the seat at table 2 is gone
+  assert.equal(app.db.getUser(aId).chips, 10000 + 10); // table 1's -10 isn't saved yet
+  await call(a, 'table:open', { tableId: t3 });
+  assert.equal((await call(a, 'sit', { seat: 0 })).ok, true);
+  assert.equal(app.tables.get(t3).seats[0].chips, 10000);
+  await until(() => a.me.chips === 10000);
+  await packAt(one, app.table, app.table.hand.turn === 1 ? 1 : 2);
+  await until(() => app.db.getUser(aId).chips === 10000);
+});
+
+test('two tabs for one player: the move rule holds across them', async () => {
+  const { app, sock, register } = await start();
+  const { token } = await register('Ana');
+  const a1 = await sock(token);
+  const t2 = app.tables.create({ name: 'Two', createdBy: null });
+  const a2 = await sock(token, { open: t2 });
+  assert.equal((await call(a1, 'sit', { seat: 0 })).ok, true);
+  await until(() => a1.latest.seats[0]);
+  assert.equal((await call(a2, 'sit', { seat: 2 })).ok, true);
+  await until(() => a1.latest.seats[0] === null);
+  assert.equal(app.tables.get(t2).seatOf(a1.me.id), 2);
+  assert.deepEqual(await call(a1, 'sit', { seat: 0 }), { ok: true }); // and back again: still no hand
+  await until(() => a2.latest.seats[2] === null);
+});
+
+test('side-bets: not while seated anywhere, and one table at a time', async () => {
+  const { users, app } = await start();
+  const [a, b, c, d, e, f] = await users('Ana', 'Ben', 'Cy', 'Di', 'Ed', 'Flo');
+  const t2 = app.tables.create({ name: 'Two', createdBy: null });
+  for (const s of [d, e]) await call(s, 'table:open', { tableId: t2 });
+  await seatAndDeal([b, c]);
+  await seatAndDeal([d, e]);
+  assert.equal((await call(a, 'sideBet', { seat: 0, amount: 10 })).ok, true);
+  await call(a, 'table:open', { tableId: t2 });
+  assert.deepEqual(await call(a, 'sideBet', { seat: 0, amount: 10 }), { ok: false, error: 'You already have a side-bet at Main table' });
+  assert.deepEqual(await call(a, 'sit', { seat: 3 }), {
+    ok: false, error: 'You have a side-bet at Main table — sit down once it ends',
+  });
+  // Flo sits at table 1 (waiting for the next hand), then watches table 2: no side-bets there.
+  assert.equal((await call(f, 'sit', { seat: 5 })).ok, true);
+  await call(f, 'table:open', { tableId: t2 });
+  assert.deepEqual(await call(f, 'sideBet', { seat: 0, amount: 10 }), { ok: false, error: 'Only people watching can place side-bets' });
+});
+
+test('the session summary reaches a player who moved', async () => {
+  const { users, app } = await start();
+  const [a, b] = await users('Ana', 'Ben');
+  const t2 = app.tables.create({ name: 'Two', createdBy: null });
+  await call(a, 'sit', { seat: 0 });
+  await call(a, 'table:open', { tableId: t2 });
+  assert.equal((await call(a, 'sit', { seat: 0 })).ok, true);
+  await until(() => a.events.some((e) => e.type === 'sessionEnd'));
+  await until(() => b.events.some((e) => e.type === 'sessionEnd'));
+  assert.equal(app.table.seatOf(a.me.id), null);
+});

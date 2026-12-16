@@ -182,20 +182,22 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
   const online = new Map(); // userId -> connected socket count
   const watchers = new Map(); // tableId -> Set of sockets watching that table
 
-  /** The user's seat at any table: the one they are not leaving, else one they leave when its hand ends. */
-  const anySeat = (userId) => {
-    let leaving = null;
-    for (const t of allTables()) {
-      const idx = t.seatOf(userId);
-      if (idx === null) continue;
-      if (!t.seats[idx].leaving) return { table: t, idx };
-      leaving ??= { table: t, idx };
-    }
-    return leaving;
-  };
+  /** A seat at any table, one they leave when its hand ends included. */
+  const hasAnySeat = (userId) => allTables().some((t) => t.seatOf(userId) !== null);
+  /**
+   * The chips a user has. Seated: their seat's. Otherwise their saved balance, less what they put into hands
+   * still being played at seats they are leaving: those hands aren't saved yet. (Chips move on from seat to
+   * seat, so a leaving seat's own chips can be out of date.)
+   */
   const liveChips = (u) => {
-    const s = anySeat(u.id);
-    return s ? s.table.seats[s.idx].chips : u.chips;
+    const t = registry.seatedTableOf(u.id);
+    if (t) return t.seats[t.seatOf(u.id)].chips;
+    let chips = u.chips;
+    for (const lt of allTables()) {
+      const idx = lt.seatOf(u.id);
+      if (idx !== null && lt.phase === 'playing') chips -= lt.hand.players[idx]?.contributed ?? 0;
+    }
+    return chips;
   };
   const meFor = (id) => {
     const u = db.getUser(id);
@@ -371,13 +373,17 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     on('sit', ({ seat }) => {
       const table = watched();
       if (table.paused === 'closing') throw new Error('This table is closing');
+      const from = registry.seatedTableOf(id);
+      if (from === table) throw new Error('You are already seated');
       // Their saved balance doesn't include the unsaved hand yet: seating them now would make it diverge.
       if (hasUnsavedHand(id)) throw new Error(UNSAVED_PAUSE);
-      // One seat at a time. Moving from table to table comes later; for now a seat elsewhere refuses.
-      const other = anySeat(id);
-      if (other && other.table !== table) throw new Error('You are already seated');
+      const betAt = registry.sideBetTableOf(id);
+      if (betAt && betAt !== table) throw new Error(`You have a side-bet at ${betAt.name} — sit down once it ends`);
+      // One seat at a time: sitting here moves them, chips and all. A live hand elsewhere is never packed for them.
+      if (from?.inLiveHand(id)) throw new Error(`Finish or pack your hand at ${from.name} first`);
       const u = db.getUser(id);
-      table.sit(id, u.username, u.chips, seat ?? undefined);
+      table.sit(id, u.username, liveChips(u), seat ?? undefined); // throws before changing anything
+      from?.stand(id);
     });
     on('stand', () => seatedAt().stand(id));
     on('sitOut', ({ value }) => seatedAt().setSittingOut(id, value));
@@ -397,6 +403,11 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     });
     on('sideBet', ({ seat, amount }) => {
       const table = watched();
+      // A seat anywhere, one they are leaving included: the bet is settled from the saved balance, which
+      // doesn't hold their seat's chips.
+      if (hasAnySeat(id)) throw new Error('Only people watching can place side-bets');
+      const betAt = registry.sideBetTableOf(id);
+      if (betAt && betAt !== table) throw new Error(`You already have a side-bet at ${betAt.name}`);
       if (hasUnsavedHand(id)) throw new Error(UNSAVED_PAUSE); // the bet is checked against that stale saved balance
       const u = db.getUser(id);
       table.placeSideBet(id, u.username, u.chips, seat, amount); // not seated, so the saved balance is theirs to bet
