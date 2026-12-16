@@ -292,6 +292,10 @@ input { font: inherit; }
 .mode-opt small { color: var(--ink-dim); }
 .menu-pop button:disabled { opacity: .55; cursor: default; }
 .admin-modes { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 12px; }
+.admin-picker { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 8px 0 12px; }
+.admin-picker label { display: flex; gap: 8px; align-items: center; }
+.admin-picker select { background: rgba(0,0,0,.4); border: 1px solid var(--panel-line); color: var(--ink); border-radius: 8px; padding: 6px 8px; }
+.admin-mode.off { opacity: .5; }
 .admin-mode { display: flex; gap: 6px; align-items: center; }
 
 /* ================= dealers: tip sheet (overlay, never in the action bar) and admin ================= */

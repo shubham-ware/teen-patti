@@ -49,6 +49,13 @@ The health check is `/healthz`.
 - **Sort:** Chips, Win rate (hands won ÷ hands played; players with fewer than 10 hands all time, 5 this week or 3 today go below) or Best pot.
 - **Tap a player** (or ☰ → My stats) for their stats: chips, win rate, best hand won at a show, biggest win, current streak and longest win streak, chips won at the table and from side-bets, and a chart of their chips over time.
 
+## Lobby and tables
+
+- **The lobby** is at `/`: every open table with its name, mode, boot and seats filled. Tap one to go to it; each table has its own link, `/t/<id>`, which you can share. The main table (id 1) is always there.
+- **Create a table** from the lobby: a name (1–24 characters) and a boot of 10, 50, 100, 500 or 1000. Each player can have one open table at a time, and there can be 20 tables at most. A table you create closes by itself after 10 minutes with nobody at it (the main table never closes).
+- **One seat at a time:** you sit at one table only. To sit at another table you move there with your chips; finish your hand or pack first.
+- **Away alerts:** if you are watching another table or tab, you get an alert when it is your turn or someone asks you for a side-show, with a button to jump back.
+
 ## At the table
 
 - **Reactions:** seated players tap 😀 and pick 👍 😂 😱 🔥; it floats up from their seat on every screen (one a second).
@@ -63,13 +70,16 @@ The health check is `/healthz`.
 
 ## Admin panel
 
-Admins see a ⚙️ button (or open `/admin`):
+Admins see a ⚙️ button (or open `/admin`). Admins can run every table. The **table picker** at the top chooses which table the Players, Dealers, Modes at this table and Table settings sections work on; it starts on the main table each time:
 
 - **Add chips** to any player (also works mid-hand — it tops up their balance, not the pot)
 - Reset a forgotten PIN (logs that player out on every device)
 - **Resume table** — shown only if a finished hand couldn't be saved; the table pauses until it is saved
 - Make / remove admins
-- Table settings: boot, chaal limit, pot limit, turn timer, starting chips (apply from the next hand)
+- **Table settings** for the picked table: boot, chaal limit, pot limit, turn timer (apply from the next hand)
+- **New table defaults:** chaal limit, pot limit and turn timer used by tables created from now on (existing tables keep theirs), plus the global starting chips, dealer shift and tips per level
+- **Modes:** "Modes on offer" is the global list; "Modes at this table" is that table's own list. A mode is in play at a table only when it is on in both. Classic is always on.
+- **Close table:** shown for any table except the main one. A hand in play finishes first, then the table closes and everyone is sent to the lobby.
 
 ## Rules used
 
@@ -96,7 +106,7 @@ A wild card becomes whatever card makes the best hand, but the three cards of a 
 - **Vote:** any seated player who isn't sitting out or leaving can ask. The vote lasts 10 s and passes when more than half of the voters say yes, so exactly half fails. Voters are the seated players who aren't sitting out or leaving when it starts; the asker counts as yes and silence counts as no. It ends early once the result is certain. Only one vote runs at a time.
 - A passed vote applies from the next hand; the hand in play never changes.
 - A failed ask puts the asker on a 2-minute cooldown; a cancelled vote doesn't. A vote is cancelled if the asker leaves their seat; a voter who leaves counts as no.
-- **Admin:** "Modes on offer" controls which modes can be voted for. Classic is always on. Turning off the next hand's mode returns the table to Classic from the next hand; turning off a mode being voted on cancels the vote.
+- **Admin:** "Modes on offer" (all tables) and "Modes at this table" together control which modes can be voted for. Classic is always on. Turning off the next hand's mode returns the table to Classic from the next hand; turning off a mode being voted on cancels the vote.
 - The "best hand" stat counts Classic hands only.
 
 ## Dealers
