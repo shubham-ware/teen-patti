@@ -156,6 +156,32 @@ test('a failed save pauses only its table', async (t) => {
   assert.equal(two.paused, null);
 });
 
+test('an unsaved hand at one table blocks side-bets at another until Resume', async (t) => {
+  t.mock.method(console, 'error', () => {}); // the failed save is logged; expected here
+  const { users, app } = await start();
+  const [a, b, c, d] = await users('Ana', 'Ben', 'Cy', 'Di'); // Ana registered first: the admin
+  const t2 = app.tables.create({ name: 'Two', createdBy: null });
+  for (const s of [c, d]) await call(s, 'table:open', { tableId: t2 });
+  const real = app.db.applyHandResult;
+  app.db.applyHandResult = (r, tableId) => {
+    if (tableId === t2) throw new Error('disk full');
+    return real.call(app.db, r, tableId);
+  };
+  await seatAndDeal([c, d]);
+  const two = app.tables.get(t2);
+  await packCurrent([c, d], two);
+  await until(() => two.paused === 'saveFailed');
+  assert.equal((await call(c, 'stand', {})).ok, true); // between hands: the seat is freed
+  await call(c, 'table:open', { tableId: 1 });
+  await seatAndDeal([a, b]);
+  assert.deepEqual(await call(c, 'sideBet', { seat: 0, amount: 10 }), {
+    ok: false, error: 'The table is paused — you can sit down once the admin resumes it',
+  });
+  app.db.applyHandResult = real;
+  assert.equal((await call(a, 'admin:resume', { tableId: t2 })).ok, true);
+  assert.equal((await call(c, 'sideBet', { seat: 0, amount: 10 })).ok, true);
+});
+
 test('drain waits for hands at every table', async () => {
   const { users, app } = await start();
   const [a, b, c, d] = await users('Ana', 'Ben', 'Cy', 'Di');

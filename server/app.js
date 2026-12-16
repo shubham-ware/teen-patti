@@ -266,6 +266,9 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       db.applyHandResult(r, tableId); // one retry; a second failure throws
     }
   };
+  /** A hand of theirs (or a side-bet) that failed to save: their saved balance doesn't include it yet. */
+  const hasUnsavedHand = (userId) => [...pendingSaves.values()].some((r) => userId in r.deltas || userId in (r.sideDeltas ?? {}));
+  const UNSAVED_PAUSE = 'The table is paused — you can sit down once the admin resumes it';
   /** Side-bettors aren't seated, so no table push carries their new balance. */
   const sendMeToBettors = (r) => Object.keys(r.sideDeltas ?? {}).forEach((uid) => sendMe(Number(uid)));
   registry.on('table:handEnd', (tableId, r) => {
@@ -369,9 +372,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       const table = watched();
       if (table.paused === 'closing') throw new Error('This table is closing');
       // Their saved balance doesn't include the unsaved hand yet: seating them now would make it diverge.
-      if ([...pendingSaves.values()].some((r) => id in r.deltas || id in (r.sideDeltas ?? {}))) {
-        throw new Error('The table is paused — you can sit down once the admin resumes it');
-      }
+      if (hasUnsavedHand(id)) throw new Error(UNSAVED_PAUSE);
       // One seat at a time. Moving from table to table comes later; for now a seat elsewhere refuses.
       const other = anySeat(id);
       if (other && other.table !== table) throw new Error('You are already seated');
@@ -396,6 +397,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     });
     on('sideBet', ({ seat, amount }) => {
       const table = watched();
+      if (hasUnsavedHand(id)) throw new Error(UNSAVED_PAUSE); // the bet is checked against that stale saved balance
       const u = db.getUser(id);
       table.placeSideBet(id, u.username, u.chips, seat, amount); // not seated, so the saved balance is theirs to bet
     });
