@@ -52,7 +52,9 @@ export function createAdmin({ send, getMe, images, getToken }) {
   }
 
   async function refresh(retry = true) {
-    const r = await send('admin:users', { tableId });
+    const asked = tableId;
+    const r = await send('admin:users', { tableId: asked });
+    if (asked !== tableId) return; // the picker moved on while this was in flight
     if (!r.ok) {
       if (retry && tableId !== MAIN && /closed/.test(r.error ?? '')) { tableId = MAIN; return refresh(false); } // the picked table is gone
       return;
@@ -70,15 +72,17 @@ export function createAdmin({ send, getMe, images, getToken }) {
 
   // ---------- dealers ----------
   async function refreshDealers(payload) {
-    const r = payload ?? await send('admin:dealers', { tableId });
-    if (!r?.ok) return;
+    const asked = tableId;
+    const r = payload ?? await send('admin:dealers', { tableId: asked });
+    if (!r?.ok || asked !== tableId) return;
     renderDealers(r);
   }
 
   /** Run an admin:dealer op; the ack carries the fresh roster, so the list repaints from it. */
   async function dealerOp(body) {
-    const r = await send('admin:dealer', { ...body, tableId });
-    if (r.ok) renderDealers(r);
+    const asked = tableId;
+    const r = await send('admin:dealer', { ...body, tableId: asked });
+    if (r.ok && asked === tableId) renderDealers(r);
     return r;
   }
 
