@@ -23,6 +23,12 @@ const SETTING_RANGES = {
   boot: [1, 100000], chaalLimitX: [2, 4096], potLimitX: [4, 1000000], turnSeconds: [10, 120], startingChips: [0, 1000000000],
   dealerShiftHands: [1, 100], dealerLevelTips: [10, 1000000],
 };
+/** What the admin sets per table. */
+const TABLE_SETTINGS = ['boot', 'chaalLimitX', 'potLimitX', 'turnSeconds'];
+/** New-table defaults: a table copies them when it's created. */
+const DEFAULT_KEYS = ['chaalLimitX', 'potLimitX', 'turnSeconds'];
+/** Global settings: the defaults, plus what every table shares. */
+const GLOBAL_SETTINGS = ['startingChips', 'dealerShiftHands', 'dealerLevelTips', ...DEFAULT_KEYS];
 export const REACTIONS = ['👍', '😂', '😱', '🔥'];
 const REACT_GAP_MS = 1000; // per user: at most one reaction a second
 
@@ -30,7 +36,6 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
   const db = openDb(dbPath);
   const images = createImageStore(dealersDir);
   const registry = new TableRegistry({ db, timing });
-  const mainTable = () => registry.get(MAIN_TABLE_ID);
   const allTables = () => registry.ids().map((tid) => registry.get(tid));
   /** The roster changed (or a dealer's pictures did): every desk re-reads it. A change waits for the next deal while a hand is on. */
   const onDealersChanged = () => registry.setRoster(db.listDealers());
@@ -206,8 +211,8 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
   const sendMe = (userId) => {
     if (online.has(userId)) io.to(`user:${userId}`).emit('me', meFor(userId));
   };
-  const dealersPayload = () => {
-    const { desk } = mainTable(); // the panel shows the main table's shift, for now
+  const dealersPayload = (table) => {
+    const { desk } = table;
     const next = desk.nextDealer;
     return {
       dealers: db.listDealers(),
@@ -309,7 +314,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       for (const id of online.keys()) {
         if (db.getUser(id)?.isAdmin) {
           io.to(`user:${id}`).emit('toast', {
-            text: `Couldn't save hand #${r.handNumber}: ${e.message}. Fix it, then press Resume in the admin panel.`,
+            text: `Couldn't save hand #${r.handNumber} at ${table.name}: ${e.message}. Fix it, then press Resume in the admin panel.`,
           });
         }
       }
@@ -332,6 +337,24 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     if (!Number.isInteger(n) || n < lo || n > hi) throw new Error(`${label} must be a whole number from ${lo} to ${hi}`);
     return n;
   };
+  /** The given keys of `partial` that are set, each checked against its range. */
+  const cleanSettings = (partial, keys) => {
+    const clean = {};
+    for (const k of keys) {
+      const [lo, hi] = SETTING_RANGES[k];
+      if (partial[k] !== undefined && partial[k] !== '') clean[k] = intIn(partial[k], lo, hi, k);
+    }
+    return clean;
+  };
+  /** A checked mode list, in the usual order; classic is always in it. */
+  const modeList = (enabled) => {
+    if (!Array.isArray(enabled) || !enabled.every((m) => typeof m === 'string')) throw new Error('Modes must be a list of mode ids');
+    const known = MODES.map((m) => m.id);
+    if (!enabled.every((m) => known.includes(m))) throw new Error('Unknown mode');
+    return known.filter((m) => m === 'classic' || enabled.includes(m));
+  };
+  /** The table an admin event names; the main table when it names none. */
+  const adminTable = (tableId) => registry.mustGet(Number(tableId ?? MAIN_TABLE_ID));
 
   io.on('connection', (socket) => {
     const id = socket.data.userId;
@@ -450,24 +473,32 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     on('mode:propose', ({ modeId }) => seatedAt().proposeMode(id, modeId));
     on('mode:vote', ({ yes }) => seatedAt().voteMode(id, !!yes));
 
-    on('admin:users', () => {
+    on('admin:users', ({ tableId }) => {
       requireAdmin(socket);
-      const table = mainTable(); // the panel shows the main table, for now
+      const table = adminTable(tableId); // the table picked in the panel
+      const settings = db.getSettings();
+      const global = db.getEnabledModes();
+      const own = registry.ownModes(table.id);
       return {
-        users: db.listUsers().map((u) => ({
-          id: u.id, username: u.username, chips: liveChips(u), isAdmin: u.isAdmin, online: online.has(u.id),
-          lastSeen: u.lastSeen, seated: table.seatOf(u.id) !== null, handsPlayed: u.handsPlayed, handsWon: u.handsWon,
-        })),
-        settings: db.getSettings(),
+        users: db.listUsers().map((u) => {
+          const at = registry.seatedTableOf(u.id)?.id ?? null;
+          return {
+            id: u.id, username: u.username, chips: liveChips(u), isAdmin: u.isAdmin, online: online.has(u.id),
+            lastSeen: u.lastSeen, seated: at !== null, tableId: at, handsPlayed: u.handsPlayed, handsWon: u.handsWon,
+          };
+        }),
+        settings,
+        defaults: Object.fromEntries(DEFAULT_KEYS.map((k) => [k, settings[k]])),
+        tables: registry.list(),
+        table: { id: table.id, settings: table.settings, paused: table.paused },
         paused: table.paused,
-        modes: MODES.map((m) => ({ id: m.id, name: m.name, enabled: table.enabledModes.includes(m.id) })),
+        modes: MODES.map((m) => ({ id: m.id, name: m.name, global: global.includes(m.id), enabled: own.includes(m.id) })),
       };
     });
     on('admin:resume', ({ tableId }) => {
       requireAdmin(socket);
-      const tid = Number(tableId ?? MAIN_TABLE_ID);
-      const table = registry.get(tid);
-      if (!table) throw new Error('That table has closed');
+      const table = adminTable(tableId);
+      const tid = table.id;
       const r = pendingSaves.get(tid);
       if (r) {
         db.applyHandResult(r, tid); // still failing → throws, reply carries the error, table stays paused
@@ -476,7 +507,12 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
         sendMeToBettors(r);
         broadcastLeaderboard();
       }
-      if (table.paused === 'saveFailed') table.setPaused(null);
+      // During a restart the table stays paused like every other: no new hand.
+      if (table.paused === 'saveFailed') table.setPaused(draining ? 'restarting' : null);
+    });
+    on('admin:closeTable', ({ tableId }) => {
+      requireAdmin(socket);
+      registry.requestClose(adminTable(tableId).id);
     });
     on('admin:addChips', ({ userId, amount }) => {
       requireAdmin(socket);
@@ -490,12 +526,13 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       broadcastLeaderboard();
       if (table) broadcastState(table.id);
     });
-    on('admin:dealers', () => {
+    on('admin:dealers', ({ tableId }) => {
       requireAdmin(socket);
-      return dealersPayload();
+      return dealersPayload(adminTable(tableId));
     });
-    on('admin:dealer', ({ op, id: did, name, dir }) => {
+    on('admin:dealer', ({ op, id: did, name, dir, tableId }) => {
       requireAdmin(socket);
+      const table = adminTable(tableId); // whose shift the reply shows, and where pickNext / changeNow act
       const dealerId = () => {
         const d = Number.isSafeInteger(did) && db.listDealers().find((x) => x.id === did);
         if (!d) throw new Error('No such dealer');
@@ -522,12 +559,12 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
           break;
         }
         case 'delete': dealerId(); images.removeDealer(did); db.deleteDealer(did); break;
-        case 'pickNext': dealerId(); mainTable().desk.pickNext(did); return dealersPayload();
-        case 'changeNow': mainTable().desk.changeNow({ handInPlay: mainTable().handInPlay() }); return dealersPayload();
+        case 'pickNext': dealerId(); table.desk.pickNext(did); return dealersPayload(table);
+        case 'changeNow': table.desk.changeNow({ handInPlay: table.handInPlay() }); return dealersPayload(table);
         default: throw new Error('Unknown dealer action');
       }
       onDealersChanged();
-      return dealersPayload();
+      return dealersPayload(table);
     });
     on('dealer:tip', ({ amount }) => {
       const table = seatedAt('Sit down to tip'); // the copy the tip button shows
@@ -565,26 +602,31 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       db.deleteSessionsForUser(userId); // the old PIN's logins end everywhere
       io.in(`user:${userId}`).disconnectSockets(true);
     });
+    /** Global: starting chips, the dealer keys (every table) and the new-table defaults (open tables keep theirs). */
     on('admin:settings', (partial) => {
       requireAdmin(socket);
-      const clean = {};
-      for (const [k, [lo, hi]] of Object.entries(SETTING_RANGES)) {
-        if (partial[k] !== undefined && partial[k] !== '') clean[k] = intIn(partial[k], lo, hi, k);
-      }
-      const settings = db.setSettings(clean);
-      registry.updateTableSettings(MAIN_TABLE_ID, settings); // table settings go to the main table, for now
+      const settings = db.setSettings(cleanSettings(partial, GLOBAL_SETTINGS));
       registry.updateDealerSettings(settings);
       return { settings };
     });
+    on('admin:tableSettings', (partial) => {
+      requireAdmin(socket);
+      const table = adminTable(partial.tableId);
+      registry.updateTableSettings(table.id, cleanSettings(partial, TABLE_SETTINGS));
+      return { settings: table.settings };
+    });
+    /** Global: what can be picked when creating a table; every table's modes in effect are its own list within it. */
     on('admin:modes', ({ enabled }) => {
       requireAdmin(socket);
-      if (!Array.isArray(enabled) || !enabled.every((m) => typeof m === 'string')) throw new Error('Modes must be a list of mode ids');
-      const known = MODES.map((m) => m.id);
-      if (!enabled.every((m) => known.includes(m))) throw new Error('Unknown mode');
-      const ids = known.filter((m) => m === 'classic' || enabled.includes(m));
+      const ids = modeList(enabled);
       registry.setGlobalModes(ids);
-      registry.setTableModes(MAIN_TABLE_ID, ids); // the admin's list is also the main table's own list, as before
       return { enabled: ids };
+    });
+    on('admin:tableModes', ({ tableId, enabled }) => {
+      requireAdmin(socket);
+      const table = adminTable(tableId);
+      registry.setTableModes(table.id, modeList(enabled));
+      return { enabled: registry.ownModes(table.id) };
     });
     on('admin:setAdmin', ({ userId, value }) => {
       requireAdmin(socket);

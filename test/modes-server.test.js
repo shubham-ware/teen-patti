@@ -35,13 +35,16 @@ test('admin turns modes on/off; non-admins cannot; classic stays on', async () =
   const [admin, other] = await users('Ana', 'Ben'); // first user is admin
   assert.equal((await call(other, 'admin:modes', { enabled: ['classic'] })).ok, false);
   const list = await call(admin, 'admin:users', {});
-  assert.deepEqual(list.modes.map((m) => [m.id, m.enabled]), [['classic', true], ['muflis', true], ['ak47', true], ['joker', true]]);
+  assert.deepEqual(list.modes.map((m) => [m.id, m.global, m.enabled]),
+    [['classic', true, true], ['muflis', true, true], ['ak47', true, true], ['joker', true, true]]);
   assert.equal(list.modes[0].name, 'Classic');
   const r = await call(admin, 'admin:modes', { enabled: ['muflis'] });
   assert.equal(r.ok, true, r.error);
   assert.deepEqual(app.table.enabledModes.sort(), ['classic', 'muflis']);
   const after = await call(admin, 'admin:users', {});
-  assert.deepEqual(after.modes.filter((m) => m.enabled).map((m) => m.id), ['classic', 'muflis']);
+  // The global list changed; the main table's own list (enabled) did not.
+  assert.deepEqual(after.modes.filter((m) => m.global).map((m) => m.id), ['classic', 'muflis']);
+  assert.deepEqual(after.modes.filter((m) => m.enabled).map((m) => m.id), ['classic', 'muflis', 'ak47', 'joker']);
   assert.deepEqual(app.db.getEnabledModes(), ['classic', 'muflis']);
 });
 

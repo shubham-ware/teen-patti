@@ -37,6 +37,12 @@ export class TableRegistry extends EventEmitter {
 
   name(id) { return this.entries.get(id)?.table.name ?? null; }
 
+  /** The open table with this id; throws `That table has closed` when there is none. */
+  mustGet(id) { return this._entry(id).table; }
+
+  /** The table's own mode list, before the global list limits it. */
+  ownModes(id) { return [...this._entry(id).own]; }
+
   ids() { return [...this.entries.keys()]; }
 
   list() {
