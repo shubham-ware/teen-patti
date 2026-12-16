@@ -222,6 +222,7 @@ export function createTableView({ send, getMe = () => null, images = null, showL
     view = v;
     receivedAt = performance.now();
     if (seatChanged) layout();
+    $('table-name').textContent = v.tableName ?? '';
     $('hand-no').textContent = v.handNumber ? `Hand #${v.handNumber}` : '';
     const dealing = performance.now() < dealingUntil;
     const winners = new Set((v.lastResult?.winners ?? []).map((w) => w.seat));
@@ -624,7 +625,10 @@ export function createTableView({ send, getMe = () => null, images = null, showL
     const v = view;
     let text = '';
     if (v.phase === 'waiting' && v.paused) {
-      text = v.paused === 'saveFailed' ? 'Table paused — the last hand couldn\'t be saved' : 'Server restarting after this hand';
+      text = {
+        saveFailed: 'Table paused — the last hand couldn\'t be saved',
+        closing: 'This table is closing',
+      }[v.paused] ?? 'Server restarting after this hand';
     } else if (v.phase === 'waiting') {
       const seated = v.seats.filter(Boolean).length;
       text = seated < 2 ? 'Waiting for players to sit down…' : 'Waiting for players with enough chips…';

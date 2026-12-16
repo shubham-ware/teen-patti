@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { io as connect } from 'socket.io-client';
 import { start, call, until, seatAndDeal } from './server-helpers.js';
 
 const record = (s) => {
@@ -63,4 +64,28 @@ test('the end of a hand, and the table closing after it, clear the alert once', 
   await new Promise((r) => setTimeout(r, 50));
   assert.deepEqual(turn.clears, [{ tableId }]);
   assert.equal(turn.aways.length, 1);
+});
+
+test('a socket that connects while an alert is open gets it again', async () => {
+  const { register, sock, base } = await start();
+  const [ta, tb] = await Promise.all(['Ana', 'Ben'].map(async (n) => (await register(n)).token));
+  const a = await sock(ta);
+  const b = await sock(tb);
+  [a, b].forEach(record);
+  await seatAndDeal([a, b]);
+  const [turn, token] = a.latest.turnSeat === 0 ? [a, ta] : [b, tb];
+  await until(() => turn.aways.length === 1);
+  // Listen before connecting: the alert comes with the connection.
+  const fresh = connect(base, { auth: { token }, transports: ['websocket'], forceNew: true });
+  record(fresh);
+  try {
+    await until(() => fresh.aways.length === 1);
+    const m = fresh.aways[0];
+    assert.deepEqual([m.tableId, m.tableName, m.kind], [1, 'Main table', 'turn']);
+    assert.ok(m.endsIn > 0 && m.endsIn <= turn.aways[0].endsIn);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(turn.aways.length, 1); // the socket already told isn't told again
+  } finally {
+    fresh.close();
+  }
 });

@@ -33,6 +33,8 @@
   <section id="game-view" class="game" hidden>
     <header class="topbar">
       <div class="brand-sm">♠<span class="brand-words"> Teen Patti</span></div>
+      <button class="btn btn-ghost btn-tables" id="btn-tables" type="button" hidden>‹ Tables</button>
+      <div class="table-name" id="table-name"></div>
       <div class="hand-no" id="hand-no"></div>
       <div class="topbar-right">
         <div class="my-balance" id="my-balance" title="Your chips"><span class="chip chip-sm"></span><b>0</b></div>
@@ -67,7 +69,17 @@
       </div>
     </header>
 
-    <main class="room">
+    <main class="lobby" id="lobby-view" hidden>
+      <div class="lobby-head">
+        <h1 class="lobby-title">♠ Tables</h1>
+        <button class="btn btn-gold" id="lobby-create" type="button">+ Create table</button>
+      </div>
+      <div class="lobby-filter" id="lobby-filter" role="group" aria-label="Show tables on"></div>
+      <ul class="lobby-list" id="lobby-list"></ul>
+      <p class="lobby-empty" id="lobby-empty" hidden></p>
+    </main>
+
+    <main class="room" id="room" hidden>
       <div class="table-wrap">
         <div class="table-area" id="table-area">
           <div class="rail"></div>
@@ -179,6 +191,30 @@
     </div>
   </div>
 
+  <div class="modal" id="create-modal" hidden>
+    <form class="modal-card create-card" id="create-form" autocomplete="off">
+      <div class="admin-head">
+        <h2>Create table</h2>
+        <button class="icon-btn" id="create-close" type="button" aria-label="Close">✕</button>
+      </div>
+      <label>Name
+        <input id="create-name" maxlength="24" spellcheck="false" placeholder="Friday Night">
+      </label>
+      <label>Starting mode
+        <select id="create-mode"></select>
+      </label>
+      <label>Boot
+        <select id="create-boot">
+          <option>10</option><option>50</option><option>100</option><option>500</option><option>1000</option>
+        </select>
+      </label>
+      <div class="row">
+        <button class="btn btn-ghost" id="create-cancel" type="button">Cancel</button>
+        <button class="btn btn-gold" id="create-submit" type="submit">Create</button>
+      </div>
+    </form>
+  </div>
+
   <div class="modal" id="stats-modal" hidden>
     <div class="modal-card stats-card">
       <div class="admin-head">
@@ -243,6 +279,10 @@
     </div>
   </div>
 
+  <div class="away-banner" id="away-banner" role="status" hidden>
+    <span id="away-text"></span>
+    <button class="btn btn-gold" id="away-go" type="button">Go</button>
+  </div>
   <div class="banner" id="banner" hidden></div>
   <div class="fx-layer" id="fx-layer" aria-hidden="true"></div>
   <canvas class="confetti" id="confetti" aria-hidden="true"></canvas>

@@ -7,6 +7,8 @@ import { nextModeId } from './mode-text.js';
 import { createStats } from './stats.js';
 import { toast } from './fx.js';
 import { createDealerImages } from './dealer-img.js';
+import { parseRoute } from './route.js';
+import { createLobby } from './lobby.js';
 import { sfx, unlock, isMuted, setMuted } from './sound.js';
 
 const $ = (id) => document.getElementById(id);
@@ -39,10 +41,85 @@ const showLevels = () => store.get('tp-dealer-levels') === '1';
 const table = createTableView({ send, getMe: () => me, images, showLevels });
 const admin = createAdmin({ send, getMe: () => me, images, getToken: () => store.get('tp-token') });
 const stats = createStats({ send });
+const lobby = createLobby({ send, getMe: () => me, onOpenTable: (id) => go(`/t/${id}`) });
+
+// ---------- routes: / the lobby, /t/<id> a table, /admin the lobby with the admin panel ----------
+let route = parseRoute(location.pathname);
+let routeSeq = 0; // only the latest route's reply counts
+let tableOnScreen = null; // the table whose state is showing, null on the lobby
+let logTableId = null; // the table the hand log is about
+
+function go(path) {
+  if (location.pathname !== path) history.pushState(null, '', path);
+  openRoute();
+}
+window.addEventListener('popstate', () => openRoute());
+
+/** Ask the server for what the current path shows. The table screen appears once that table's state arrives. */
+async function openRoute() {
+  route = parseRoute(location.pathname);
+  const n = ++routeSeq;
+  paintAway();
+  if (route.view === 'table') {
+    const r = await send('table:open', { tableId: route.tableId }); // a refusal is toasted: "That table has closed"
+    if (n === routeSeq && !r.ok && r.error === 'That table has closed') {
+      history.replaceState(null, '', '/');
+      openRoute();
+    }
+    return;
+  }
+  showLobbyScreen();
+  const r = await send('lobby:open');
+  if (n !== routeSeq || !r.ok) return;
+  lobby.show(r.tables, r.modes);
+  if (route.view === 'admin' && me?.isAdmin && !admin.isOpen()) admin.open();
+}
+
+function showLobbyScreen() {
+  tableOnScreen = null;
+  view = null;
+  $('room').hidden = true;
+  $('btn-tables').hidden = true;
+  $('table-name').textContent = '';
+  $('hand-no').textContent = '';
+  // The table's own overlays: a side-show request comes back as the away banner.
+  for (const id of ['sideshow-modal', 'tip-sheet', 'mode-modal']) $(id).hidden = true;
+  updateMenu();
+}
+
+function showTableScreen(tableId) {
+  if (tableOnScreen === tableId) return;
+  if (logTableId !== tableId) { // the hand log was another table's
+    log.length = 0;
+    $('log').innerHTML = '';
+    logTableId = tableId;
+  }
+  tableOnScreen = tableId;
+  lobby.hide();
+  $('room').hidden = false;
+  $('btn-tables').hidden = false;
+  table.layout();
+}
+
+// ---------- away banner: your turn, or a side-show request, at a table you aren't looking at ----------
+const aways = new Map(); // tableId -> its latest `away`, oldest first
+let awayTableId = null;
+function paintAway() {
+  const here = route.view === 'table' ? route.tableId : null;
+  const a = [...aways.values()].reverse().find((x) => x.tableId !== here);
+  $('away-banner').hidden = !a;
+  if (!a) return;
+  awayTableId = a.tableId;
+  $('away-text').textContent = a.kind === 'sideshow' ? `${a.fromName} wants a side-show at ${a.tableName}` : `Your turn at ${a.tableName}`;
+}
+$('away-go').addEventListener('click', () => go(`/t/${awayTableId}`));
+$('btn-tables').addEventListener('click', () => go('/'));
 
 // ---------- login ----------
 let registering = false;
 function showLogin() {
+  aways.clear();
+  paintAway();
   $('game-view').hidden = true;
   $('login-view').hidden = false;
   const fan = document.querySelector('.login-fan');
@@ -90,7 +167,8 @@ function connect(token) {
   socket.on('connect', () => {
     $('login-view').hidden = true;
     $('game-view').hidden = false;
-    table.layout();
+    aways.clear(); // the server sends the ones still open
+    openRoute(); // after a reconnect too: the server forgot what this socket was looking at
     loadPeriod();
   });
   socket.on('connect_error', (err) => {
@@ -106,6 +184,8 @@ function connect(token) {
     if (reason !== 'io client disconnect') toast('Connection lost — reconnecting…', 'err');
   });
   socket.on('state', (v) => {
+    if (route.view !== 'table' || v.tableId !== route.tableId) return; // left that table since
+    showTableScreen(v.tableId);
     view = v;
     viewAt = performance.now();
     table.render(v);
@@ -115,9 +195,27 @@ function connect(token) {
     table.onEvent(e);
     addLog(e);
   });
+  socket.on('lobby', (rows) => lobby.update(rows));
+  socket.on('tableClosed', ({ tableId }) => {
+    if (route.view !== 'table' || route.tableId !== tableId) return;
+    toast('That table has closed', 'err');
+    history.replaceState(null, '', '/');
+    openRoute();
+  });
+  socket.on('away', (a) => {
+    aways.delete(a.tableId);
+    aways.set(a.tableId, a);
+    paintAway();
+  });
+  socket.on('away:clear', ({ tableId }) => {
+    aways.delete(tableId);
+    paintAway();
+  });
   socket.on('me', (m) => {
     if (!m) return;
+    const moved = m.tableId !== me?.tableId;
     me = m;
+    if (moved) lobby.update(); // the ● marks the table you're seated at
     $('my-balance').querySelector('b').textContent = fmt(m.chips);
     $('btn-admin').hidden = !m.isAdmin;
     $('m-admin').hidden = !m.isAdmin;
@@ -242,6 +340,7 @@ function updateMenu() {
   $('react-menu').hidden = !s; // reactions float over your own seat
   if (!s) $('react-pop').hidden = true;
   $('m-stand').hidden = !s;
+  $('m-tip').hidden = !view;
   $('m-sitout').hidden = !s;
   paintModeItem();
   if (s) $('m-sitout').textContent = s.sittingOut ? "I'm back — deal me in" : 'Sit out next hands';

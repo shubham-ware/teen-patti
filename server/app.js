@@ -401,6 +401,14 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     db.touch(id);
     for (const t of allTables()) t.setConnected(id, true); // a no-op where they have no seat
     socket.emit('me', meFor(id));
+    // Alerts already open for this player: a new tab, or one back from a dropped connection, gets them too.
+    for (const [tid, prompts] of awayPrompts) {
+      const table = registry.get(tid);
+      const p = prompts.has(id) && table && promptsFor(table).get(id);
+      if (!p) continue;
+      const { key, ...rest } = p;
+      socket.emit('away', { tableId: tid, tableName: table.name, ...rest });
+    }
     broadcastLeaderboard();
 
     const on = (ev, fn) => socket.on(ev, (payload, ack) => {
