@@ -108,6 +108,8 @@ export class TableRegistry extends EventEmitter {
     if (id === MAIN_TABLE_ID) throw new Error("The main table can't be closed");
     const e = this._entry(id);
     e.closing = true;
+    // A failed save keeps its pause, so the admin's Resume can still save the hand; the close follows the Resume.
+    if (e.table.paused === 'saveFailed') return;
     e.table.setPaused('closing'); // its change runs _maybeClose
     this._maybeClose(id);
   }

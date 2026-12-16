@@ -236,6 +236,20 @@ test('admin close waits for a failed save to be resumed', () => {
   assert.equal(reg.get(id), null);
 });
 
+test('admin close of a table already paused after a failed save waits for Resume', () => {
+  const id = reg.create({ name: 'A', createdBy: u1 });
+  const a = reg.get(id);
+  sit(a, u1);
+  a.setPaused('saveFailed');
+  reg.requestClose(id);
+  assert.equal(a.paused, 'saveFailed'); // the admin's Resume still saves the hand
+  assert.equal(reg.get(id), a);
+  clock.advance(IDLE_CLOSE_MS * 2);
+  assert.equal(reg.get(id), a);
+  a.setPaused(null); // Resume
+  assert.equal(reg.get(id), null);
+});
+
 test('admin close of a table with no hand in play is immediate', () => {
   const id = reg.create({ name: 'A', createdBy: u1 });
   sit(reg.get(id), u1);
