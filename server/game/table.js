@@ -30,7 +30,7 @@ const dealerSettings = (s = {}) => Object.fromEntries(
  * Emits 'event' (animation cues), 'change' (state changed), 'handEnd' (persist deltas).
  */
 export class Table extends EventEmitter {
-  constructor({ settings, clock = realClock, deckFn = () => shuffle(createDeck()), handNumber = 0, timing = {}, modeId = 'classic', enabledModes = MODES.map((m) => m.id), desk }) {
+  constructor({ settings, clock = realClock, deckFn = () => shuffle(createDeck()), handNumber = 0, nextHandNumber = null, timing = {}, modeId = 'classic', enabledModes = MODES.map((m) => m.id), desk }) {
     super();
     this.enabledModes = [...new Set([...enabledModes, 'classic'])];
     if (!this.enabledModes.includes(modeId)) modeId = 'classic';
@@ -43,6 +43,7 @@ export class Table extends EventEmitter {
     this.clock = clock;
     this.deckFn = deckFn;
     this.handNumber = handNumber;
+    this.nextHandNumber = nextHandNumber; // shared counter across tables (the registry's); else this table counts on its own
     this.seats = Array(MAX_SEATS).fill(null);
     this.phase = 'waiting'; // waiting | countdown | playing | result
     this.hand = null;
@@ -52,7 +53,7 @@ export class Table extends EventEmitter {
     this.resultEndsAt = null;
     this.timer = null; // countdown / result timer
     this.turnTimer = null;
-    this.paused = null; // null | 'saveFailed' | 'restarting': no new hand is dealt while set
+    this.paused = null; // null | 'saveFailed' | 'restarting' | 'closing': no new hand is dealt while set
     this.unsaved = new Set(); // userIds with a hand result that failed to save (set by the app)
     this.desk = desk ?? new DealerDesk({ roster: [], settings: dealerSettings(settings) });
     this.desk.on('event', (e) => this._emit(e));
@@ -75,6 +76,11 @@ export class Table extends EventEmitter {
   seatOf(userId) {
     const i = this.seats.findIndex((s) => s && s.userId === userId);
     return i === -1 ? null : i;
+  }
+
+  /** Everyone with a seat, those leaving at the end of the hand included. */
+  seatedUserIds() {
+    return this.seats.filter(Boolean).map((s) => s.userId);
   }
 
   sit(userId, name, chips, seatIndex) {
@@ -291,7 +297,7 @@ export class Table extends EventEmitter {
     const { boot, chaalLimitX, potLimitX, turnSeconds } = this.settings;
     const dealer = this.lastDealer === null ? eligible[0] : this._nextIn(eligible, this.lastDealer);
     this.lastDealer = dealer;
-    this.handNumber += 1;
+    this.handNumber = this.nextHandNumber ? this.nextHandNumber() : this.handNumber + 1;
     const deck = this.deckFn();
     const order = [];
     for (let i = this._nextIn(eligible, dealer); order.length < eligible.length; i = this._nextIn(eligible, i)) order.push(i);

@@ -1,0 +1,247 @@
+// TableRegistry: every open table, its dealer desk and its row in the database. No sockets.
+import { EventEmitter } from 'node:events';
+import { Table, realClock, MAX_SEATS } from './table.js';
+import { DealerDesk } from './dealers.js';
+import { MODES, modeById } from './modes.js';
+import { MAIN_TABLE_ID } from '../db.js';
+
+export const BOOTS = [10, 50, 100, 500, 1000];
+export const MAX_TABLES = 20; // the main table included
+export const IDLE_CLOSE_MS = 600_000;
+export const NAME_MAX = 24;
+const IDLE_CHECK_MS = 60_000;
+const TABLE_KEYS = ['boot', 'chaalLimitX', 'potLimitX', 'turnSeconds'];
+const DEALER_KEYS = ['dealerShiftHands', 'dealerLevelTips'];
+
+const pick = (obj, keys) => Object.fromEntries(keys.filter((k) => obj[k] !== undefined).map((k) => [k, obj[k]]));
+/** Modes in effect: the table's own list ∩ the global one, in the usual order. */
+const inEffect = (own, global) => MODES.map((m) => m.id).filter((id) => own.includes(id) && global.includes(id));
+
+export class TableRegistry extends EventEmitter {
+  constructor({ db, clock = realClock, timing, random }) {
+    super();
+    this.db = db;
+    this.clock = clock;
+    this.timing = timing;
+    this.random = random;
+    this.handCounter = db.maxHandId(); // hand numbers are shared, so two tables never deal the same one
+    this.entries = new Map(); // id -> { table, desk, own (enabled modes as set), createdBy, emptySince, closing, closed }
+    for (const row of db.listTables()) this._load(row);
+    this.idleTimer = null;
+    this._armIdleCheck();
+  }
+
+  // ---------- lookups ----------
+
+  get(id) { return this.entries.get(id)?.table ?? null; }
+
+  name(id) { return this.entries.get(id)?.table.name ?? null; }
+
+  ids() { return [...this.entries.keys()]; }
+
+  list() {
+    return [...this.entries.values()].map(({ table, createdBy }) => ({
+      id: table.id,
+      name: table.name,
+      game: 'teenpatti',
+      modeId: table.modeId,
+      modeName: modeById(table.modeId).name,
+      seated: table.seats.filter((s) => s && !s.leaving).length,
+      maxSeats: MAX_SEATS,
+      boot: table.settings.boot,
+      createdBy,
+      main: table.id === MAIN_TABLE_ID,
+    }));
+  }
+
+  /** The table where the user has a seat they are not leaving. */
+  seatedTableOf(userId) {
+    for (const { table } of this.entries.values()) {
+      const idx = table.seatOf(userId);
+      if (idx !== null && !table.seats[idx].leaving) return table;
+    }
+    return null;
+  }
+
+  tableIdOf(table) {
+    for (const [id, e] of this.entries) if (e.table === table) return id;
+    return null;
+  }
+
+  /** The table whose live hand has a side-bet by the user. */
+  sideBetTableOf(userId) {
+    for (const { table } of this.entries.values()) {
+      if (table.phase === 'playing' && table.hand?.sideBets[userId]) return table;
+    }
+    return null;
+  }
+
+  // ---------- create / close ----------
+
+  create({ name, modeId = 'classic', boot = 10, createdBy }) {
+    const n = typeof name === 'string' ? name.trim() : '';
+    if (n.length < 1 || n.length > NAME_MAX) throw new Error(`Table name must be 1–${NAME_MAX} characters`);
+    if (!BOOTS.includes(boot)) throw new Error('Pick a boot of 10, 50, 100, 500 or 1000');
+    const global = this.db.getEnabledModes();
+    if (!global.includes(modeId)) throw new Error('That mode is not available');
+    if (createdBy != null) {
+      const mine = [...this.entries.values()].find((e) => e.createdBy === createdBy);
+      if (mine) throw new Error(`You already have a table open: ${mine.table.name}`);
+    }
+    if (this.entries.size >= MAX_TABLES) throw new Error('There are too many tables open — join one of them');
+    const defaults = this.db.getSettings();
+    const row = this.db.createTable({
+      name: n,
+      createdBy: createdBy ?? null,
+      settings: { ...pick(defaults, TABLE_KEYS), boot },
+      modeId,
+      enabledModes: global, // a new table starts with the whole global list
+    });
+    this._load(row);
+    this.emit('created', row.id);
+    this.emit('changed');
+    return row.id;
+  }
+
+  /** Admin close: no new hand; once none is in play (and its result has shown), everyone stands and the table closes. */
+  requestClose(id) {
+    if (id === MAIN_TABLE_ID) throw new Error("The main table can't be closed");
+    const e = this._entry(id);
+    e.closing = true;
+    e.table.setPaused('closing'); // its change runs _maybeClose
+    this._maybeClose(id);
+  }
+
+  // ---------- admin changes ----------
+
+  setGlobalModes(ids) {
+    this.db.setEnabledModes(ids);
+    const global = this.db.getEnabledModes();
+    for (const { table, own } of this.entries.values()) table.setEnabledModes(inEffect(own, global));
+  }
+
+  setTableModes(id, ids) {
+    const e = this._entry(id);
+    e.own = inEffect(['classic', ...ids], MODES.map((m) => m.id));
+    this.db.updateTable(id, { enabledModes: e.own });
+    e.table.setEnabledModes(inEffect(e.own, this.db.getEnabledModes()));
+  }
+
+  setRoster(roster) {
+    for (const { table, desk } of this.entries.values()) desk.setRoster(roster, { handInPlay: table.handInPlay() });
+  }
+
+  updateDealerSettings(partial) {
+    const s = pick(partial, DEALER_KEYS);
+    for (const { table } of this.entries.values()) table.updateSettings(s);
+  }
+
+  updateTableSettings(id, partial) {
+    const { table } = this._entry(id);
+    table.updateSettings(pick(partial, TABLE_KEYS));
+    this.db.updateTable(id, { settings: pick(table.settings, TABLE_KEYS) });
+  }
+
+  destroy() {
+    if (this.idleTimer) this.clock.clearTimeout(this.idleTimer);
+    this.idleTimer = null;
+    for (const { table, desk } of this.entries.values()) {
+      table.destroy();
+      desk.removeAllListeners();
+    }
+    this.entries.clear();
+    this.removeAllListeners();
+  }
+
+  // ---------- plumbing ----------
+
+  _entry(id) {
+    const e = this.entries.get(id);
+    if (!e) throw new Error('That table has closed');
+    return e;
+  }
+
+  _load(row) {
+    const { id } = row;
+    const global = this.db.getSettings();
+    const settings = { ...pick(global, TABLE_KEYS), ...pick(row.settings, TABLE_KEYS), ...pick(global, DEALER_KEYS) };
+    const desk = new DealerDesk({
+      roster: this.db.listDealers(), state: row.dealerShift, settings: global, now: () => this.clock.now(), random: this.random,
+    });
+    const table = new Table({
+      desk,
+      settings,
+      clock: this.clock,
+      timing: this.timing,
+      handNumber: this.handCounter,
+      nextHandNumber: () => ++this.handCounter,
+      modeId: row.modeId,
+      enabledModes: inEffect(row.enabledModes, this.db.getEnabledModes()),
+    });
+    table.id = id;
+    table.name = row.name;
+    const e = { table, desk, own: row.enabledModes, createdBy: row.createdBy, emptySince: this.clock.now(), closing: false, closed: false };
+    this.entries.set(id, e);
+
+    desk.on('state', () => this._save(id, { dealerShift: desk.snapshot() }, 'the dealer shift'));
+    table.on('modeId', (modeId) => this._save(id, { modeId }, 'the table mode'));
+    table.on('event', (ev) => this.emit('table:event', id, ev));
+    table.on('handEnd', (r) => this.emit('table:handEnd', id, r));
+    table.on('change', () => {
+      if (e.closed) return;
+      this._trackEmpty(e);
+      this.emit('table:change', id);
+      this.emit('changed');
+      this._maybeClose(id);
+    });
+  }
+
+  _save(id, fields, what) {
+    try {
+      this.db.updateTable(id, fields);
+    } catch (err) {
+      console.error(`could not save ${what} of table ${id}`, err);
+    }
+  }
+
+  _trackEmpty(e) {
+    const empty = e.table.seatedUserIds().length === 0 && !e.table.handInPlay();
+    if (!empty) e.emptySince = null;
+    else if (e.emptySince === null) e.emptySince = this.clock.now();
+  }
+
+  _maybeClose(id) {
+    const e = this.entries.get(id);
+    if (!e?.closing || e.closed) return;
+    // The hand plays out and its result shows; a failed save waits for the admin's Resume.
+    if (e.table.phase === 'playing' || e.table.phase === 'result' || e.table.paused === 'saveFailed') return;
+    this._close(id);
+  }
+
+  _close(id) {
+    const e = this.entries.get(id);
+    e.closed = true;
+    for (const userId of e.table.seatedUserIds()) e.table.stand(userId); // each gets their session summary
+    this.entries.delete(id);
+    e.table.destroy();
+    e.desk.removeAllListeners();
+    try {
+      this.db.closeTable(id);
+    } catch (err) {
+      console.error(`could not save table ${id} as closed`, err);
+    }
+    this.emit('closed', id);
+    this.emit('changed');
+  }
+
+  _armIdleCheck() {
+    this.idleTimer = this.clock.setTimeout(() => {
+      const now = this.clock.now();
+      for (const [id, e] of [...this.entries]) {
+        if (id === MAIN_TABLE_ID || e.emptySince === null || e.table.paused === 'saveFailed') continue;
+        if (now - e.emptySince >= IDLE_CLOSE_MS) this._close(id);
+      }
+      this._armIdleCheck();
+    }, IDLE_CHECK_MS);
+  }
+}
