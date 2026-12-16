@@ -148,7 +148,7 @@ test('friendly show over sockets: only the asker receives the cards', async () =
     sockets.push(s);
     s.states = [];
     s.on('state', (st) => { s.latest = st; s.states.push(st); });
-    s.on('connect', () => resolve(s));
+    s.on('connect', () => s.emit('table:open', { tableId: 1 }, () => resolve(s))); // watch the main table
     s.on('connect_error', reject);
   });
   const call = (s, ev, payload) => new Promise((resolve) => s.emit(ev, payload, resolve));

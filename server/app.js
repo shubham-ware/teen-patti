@@ -3,12 +3,12 @@ import { readFile } from 'node:fs/promises';
 import { join, normalize, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Server } from 'socket.io';
-import { openDb } from './db.js';
+import { openDb, MAIN_TABLE_ID } from './db.js';
 import { register, login, hashPin, validatePin, publicUser } from './auth.js';
-import { Table } from './game/table.js';
+import { TableRegistry } from './game/registry.js';
 import { MODES } from './game/modes.js';
 import { buildView } from './game/view.js';
-import { DealerDesk, TIP_AMOUNTS, TIP_GAP_MS } from './game/dealers.js';
+import { TIP_AMOUNTS, TIP_GAP_MS } from './game/dealers.js';
 import { MAX_IMAGE_BYTES, sniffImage, createImageStore } from './dealer-images.js';
 import { createLockout, formatWait } from './lockout.js';
 
@@ -29,17 +29,11 @@ const REACT_GAP_MS = 1000; // per user: at most one reaction a second
 export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, host = '0.0.0.0', timing, dealersDir = 'data/dealers' } = {}) {
   const db = openDb(dbPath);
   const images = createImageStore(dealersDir);
-  const settings0 = db.getSettings();
-  const desk = new DealerDesk({ roster: db.listDealers(), state: db.getDealerShift(), settings: settings0 });
-  desk.on('state', () => {
-    try { db.setDealerShift(desk.snapshot()); } catch (err) { console.error('could not save the dealer shift', err); }
-  });
-  const table = new Table({ desk, settings: settings0, handNumber: db.maxHandId(), timing, modeId: db.getTableMode(), enabledModes: db.getEnabledModes() });
-  table.on('modeId', (id) => {
-    try { db.setTableMode(id); } catch (err) { console.error('could not save the table mode', err); }
-  });
-  /** The roster changed (or a dealer's pictures did): the desk re-reads it. A change waits for the next deal while a hand is on. */
-  const onDealersChanged = () => desk.setRoster(db.listDealers(), { handInPlay: table.handInPlay() });
+  const registry = new TableRegistry({ db, timing });
+  const mainTable = () => registry.get(MAIN_TABLE_ID);
+  const allTables = () => registry.ids().map((tid) => registry.get(tid));
+  /** The roster changed (or a dealer's pictures did): every desk re-reads it. A change waits for the next deal while a hand is on. */
+  const onDealersChanged = () => registry.setRoster(db.listDealers());
   const lockout = createLockout(); // wrong PINs, per username
   const lastReaction = new Map(); // userId -> time of their last reaction
 
@@ -186,16 +180,32 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
   // ---------- Socket.IO ----------
   const io = new Server(server, { serveClient: true });
   const online = new Map(); // userId -> connected socket count
+  const watchers = new Map(); // tableId -> Set of sockets watching that table
 
+  /** The user's seat at any table: the one they are not leaving, else one they leave when its hand ends. */
+  const anySeat = (userId) => {
+    let leaving = null;
+    for (const t of allTables()) {
+      const idx = t.seatOf(userId);
+      if (idx === null) continue;
+      if (!t.seats[idx].leaving) return { table: t, idx };
+      leaving ??= { table: t, idx };
+    }
+    return leaving;
+  };
   const liveChips = (u) => {
-    const idx = table.seatOf(u.id);
-    return idx === null ? u.chips : table.seats[idx].chips;
+    const s = anySeat(u.id);
+    return s ? s.table.seats[s.idx].chips : u.chips;
   };
   const meFor = (id) => {
     const u = db.getUser(id);
-    return u && { ...publicUser(u), chips: liveChips(u) };
+    return u && { ...publicUser(u), chips: liveChips(u), tableId: registry.seatedTableOf(id)?.id ?? null };
+  };
+  const sendMe = (userId) => {
+    if (online.has(userId)) io.to(`user:${userId}`).emit('me', meFor(userId));
   };
   const dealersPayload = () => {
+    const { desk } = mainTable(); // the panel shows the main table's shift, for now
     const next = desk.nextDealer;
     return {
       dealers: db.listDealers(),
@@ -209,37 +219,64 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
   function broadcastLeaderboard() { io.emit('leaderboard', leaderboard()); }
 
   const tipTimers = new Set();
-  let pending = false;
-  const broadcastState = () => {
-    if (pending) return;
-    pending = true;
+  const pendingState = new Set(); // table ids with a state push queued for the end of this tick
+  const lastSeated = new Map(); // tableId -> user ids seated at its last push: they get one more `me` after standing
+  /** Each watcher gets the table as they may see it; everyone seated there (or just gone) gets their `me`. */
+  const pushState = (tableId) => {
+    const table = registry.get(tableId);
+    if (!table) return;
+    const views = new Map(); // userId -> view: two tabs of one player share it
+    for (const s of watchers.get(tableId) ?? []) {
+      const uid = s.data.userId;
+      if (!views.has(uid)) views.set(uid, buildView(table, uid));
+      s.emit('state', views.get(uid));
+    }
+    const seated = table.seatedUserIds();
+    for (const uid of new Set([...seated, ...(lastSeated.get(tableId) ?? [])])) sendMe(uid);
+    lastSeated.set(tableId, seated);
+  };
+  const broadcastState = (tableId) => {
+    if (pendingState.has(tableId)) return;
+    pendingState.add(tableId);
     queueMicrotask(() => {
-      pending = false;
-      for (const id of online.keys()) {
-        io.to(`user:${id}`).emit('state', buildView(table, id));
-        io.to(`user:${id}`).emit('me', meFor(id));
-      }
+      pendingState.delete(tableId);
+      pushState(tableId);
     });
   };
 
-  table.on('change', broadcastState);
-  table.on('event', (e) => io.emit('event', e));
-  // A hand whose result couldn't be written: the table stays paused until an admin's Resume saves it.
-  let pendingSave = null;
-  const save = (r) => {
+  registry.on('table:change', broadcastState);
+  registry.on('table:event', (tableId, e) => {
+    const room = `table:${tableId}`;
+    if (e.type === 'sessionEnd') {
+      // The player may be watching another table by now.
+      io.to(`user:${e.userId}`).emit('event', e);
+      io.to(room).except(`user:${e.userId}`).emit('event', e);
+    } else io.to(room).emit('event', e);
+  });
+  registry.on('closed', (tableId) => {
+    for (const uid of lastSeated.get(tableId) ?? []) sendMe(uid); // stood up as it closed
+    lastSeated.delete(tableId);
+  });
+  // Hands whose result couldn't be written: each such table stays paused until an admin's Resume saves it.
+  const pendingSaves = new Map(); // tableId -> hand result
+  const save = (r, tableId) => {
     try {
-      db.applyHandResult(r);
+      db.applyHandResult(r, tableId);
     } catch {
-      db.applyHandResult(r); // one retry; a second failure throws
+      db.applyHandResult(r, tableId); // one retry; a second failure throws
     }
   };
-  table.on('handEnd', (r) => {
+  /** Side-bettors aren't seated, so no table push carries their new balance. */
+  const sendMeToBettors = (r) => Object.keys(r.sideDeltas ?? {}).forEach((uid) => sendMe(Number(uid)));
+  registry.on('table:handEnd', (tableId, r) => {
+    const table = registry.get(tableId);
     try {
-      save(r);
+      save(r, tableId);
+      sendMeToBettors(r);
     } catch (e) {
-      pendingSave = r;
+      pendingSaves.set(tableId, r);
       table.unsaved = new Set([...Object.keys(r.deltas), ...Object.keys(r.sideDeltas ?? {})].map(Number));
-      console.error('[teen-patti] failed to save hand', e, JSON.stringify(r));
+      console.error(`[teen-patti] failed to save hand at table ${tableId}`, e, JSON.stringify(r));
       table.setPaused('saveFailed');
       for (const id of online.keys()) {
         if (db.getUser(id)?.isAdmin) {
@@ -272,10 +309,10 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     const id = socket.data.userId;
     socket.join(`user:${id}`);
     online.set(id, (online.get(id) ?? 0) + 1);
+    socket.data.tableId = null; // the table this socket watches; null: none (the lobby, or not opened yet)
     db.touch(id);
-    table.setConnected(id, true);
+    for (const t of allTables()) t.setConnected(id, true); // a no-op where they have no seat
     socket.emit('me', meFor(id));
-    socket.emit('state', buildView(table, id));
     broadcastLeaderboard();
 
     const on = (ev, fn) => socket.on(ev, (payload, ack) => {
@@ -287,19 +324,65 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       }
     });
 
+    const unwatch = () => {
+      const tid = socket.data.tableId;
+      if (tid === null) return;
+      socket.leave(`table:${tid}`);
+      const set = watchers.get(tid);
+      set?.delete(socket);
+      if (set?.size === 0) watchers.delete(tid);
+      socket.data.tableId = null;
+    };
+    /** The table this socket watches: where `sit` and `sideBet` go. */
+    const watched = () => {
+      if (socket.data.tableId === null) throw new Error('Open a table first');
+      const t = registry.get(socket.data.tableId);
+      if (!t) throw new Error('That table has closed');
+      return t;
+    };
+    /** The table where this user has a seat they are not leaving, wherever they are looking. */
+    const seatedAt = (error = 'You are not seated') => {
+      const t = registry.seatedTableOf(id);
+      if (!t) throw new Error(error);
+      return t;
+    };
+
+    on('table:open', ({ tableId }) => {
+      const tid = Number(tableId);
+      const table = registry.get(tid);
+      if (!table) throw new Error('That table has closed');
+      unwatch();
+      socket.leave('lobby');
+      socket.join(`table:${tid}`);
+      socket.data.tableId = tid;
+      if (!watchers.has(tid)) watchers.set(tid, new Set());
+      watchers.get(tid).add(socket);
+      socket.emit('state', buildView(table, id));
+    });
+    on('lobby:open', () => {
+      unwatch();
+      socket.join('lobby');
+      return { tables: registry.list() };
+    });
+
     on('sit', ({ seat }) => {
+      const table = watched();
+      if (table.paused === 'closing') throw new Error('This table is closing');
       // Their saved balance doesn't include the unsaved hand yet: seating them now would make it diverge.
-      if (pendingSave && (id in pendingSave.deltas || id in (pendingSave.sideDeltas ?? {}))) {
+      if ([...pendingSaves.values()].some((r) => id in r.deltas || id in (r.sideDeltas ?? {}))) {
         throw new Error('The table is paused — you can sit down once the admin resumes it');
       }
+      // One seat at a time. Moving from table to table comes later; for now a seat elsewhere refuses.
+      const other = anySeat(id);
+      if (other && other.table !== table) throw new Error('You are already seated');
       const u = db.getUser(id);
       table.sit(id, u.username, u.chips, seat ?? undefined);
     });
-    on('stand', () => table.stand(id));
-    on('sitOut', ({ value }) => table.setSittingOut(id, value));
-    on('act', ({ type, seq, accept }) => table.act(id, { type, seq, accept }));
-    on('friendlyShow', ({ seat }) => table.friendlyShow(id, seat));
-    on('friendlyReply', ({ accept }) => table.friendlyReply(id, accept));
+    on('stand', () => seatedAt().stand(id));
+    on('sitOut', ({ value }) => seatedAt().setSittingOut(id, value));
+    on('act', ({ type, seq, accept }) => seatedAt().act(id, { type, seq, accept }));
+    on('friendlyShow', ({ seat }) => seatedAt().friendlyShow(id, seat));
+    on('friendlyReply', ({ accept }) => seatedAt().friendlyReply(id, accept));
     on('leaderboard', ({ since } = {}) => {
       if (since == null) return { leaderboard: leaderboard() };
       const from = intIn(since, 0, Date.now() + 86_400_000, 'since');
@@ -312,24 +395,26 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       return { stats: { ...stats, chips: liveChips(u) } }; // a seated player's chips include the hand in play
     });
     on('sideBet', ({ seat, amount }) => {
+      const table = watched();
       const u = db.getUser(id);
       table.placeSideBet(id, u.username, u.chips, seat, amount); // not seated, so the saved balance is theirs to bet
     });
     on('react', ({ emoji }) => {
       if (!REACTIONS.includes(emoji)) throw new Error('Unknown reaction');
+      const table = seatedAt();
       const seat = table.seatOf(id);
-      if (seat === null) throw new Error('Take a seat to react');
       const now = Date.now();
       if (now - (lastReaction.get(id) ?? 0) < REACT_GAP_MS) return { skipped: true }; // too fast: dropped quietly
       lastReaction.set(id, now);
-      io.emit('event', { type: 'reaction', seat, emoji });
+      io.to(`table:${table.id}`).emit('event', { type: 'reaction', seat, emoji });
     });
 
-    on('mode:propose', ({ modeId }) => table.proposeMode(id, modeId));
-    on('mode:vote', ({ yes }) => table.voteMode(id, !!yes));
+    on('mode:propose', ({ modeId }) => seatedAt().proposeMode(id, modeId));
+    on('mode:vote', ({ yes }) => seatedAt().voteMode(id, !!yes));
 
     on('admin:users', () => {
       requireAdmin(socket);
+      const table = mainTable(); // the panel shows the main table, for now
       return {
         users: db.listUsers().map((u) => ({
           id: u.id, username: u.username, chips: liveChips(u), isAdmin: u.isAdmin, online: online.has(u.id),
@@ -340,12 +425,17 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
         modes: MODES.map((m) => ({ id: m.id, name: m.name, enabled: table.enabledModes.includes(m.id) })),
       };
     });
-    on('admin:resume', () => {
+    on('admin:resume', ({ tableId }) => {
       requireAdmin(socket);
-      if (pendingSave) {
-        db.applyHandResult(pendingSave); // still failing → throws, reply carries the error, table stays paused
-        pendingSave = null;
+      const tid = Number(tableId ?? MAIN_TABLE_ID);
+      const table = registry.get(tid);
+      if (!table) throw new Error('That table has closed');
+      const r = pendingSaves.get(tid);
+      if (r) {
+        db.applyHandResult(r, tid); // still failing → throws, reply carries the error, table stays paused
+        pendingSaves.delete(tid);
         table.unsaved = new Set();
+        sendMeToBettors(r);
         broadcastLeaderboard();
       }
       if (table.paused === 'saveFailed') table.setPaused(null);
@@ -355,11 +445,12 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       const n = intIn(amount, 1, 100000000, 'Amount');
       if (!db.getUser(userId)) throw new Error('No such player');
       db.addChips(userId, n, 'admin_add');
-      table.addChips(userId, n);
+      const table = registry.seatedTableOf(userId);
+      table?.addChips(userId, n);
       io.to(`user:${userId}`).emit('me', meFor(userId));
       io.to(`user:${userId}`).emit('toast', { text: `+${n.toLocaleString()} chips from the admin` });
       broadcastLeaderboard();
-      broadcastState();
+      if (table) broadcastState(table.id);
     });
     on('admin:dealers', () => {
       requireAdmin(socket);
@@ -393,16 +484,17 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
           break;
         }
         case 'delete': dealerId(); images.removeDealer(did); db.deleteDealer(did); break;
-        case 'pickNext': dealerId(); desk.pickNext(did); return dealersPayload();
-        case 'changeNow': desk.changeNow({ handInPlay: table.handInPlay() }); return dealersPayload();
+        case 'pickNext': dealerId(); mainTable().desk.pickNext(did); return dealersPayload();
+        case 'changeNow': mainTable().desk.changeNow({ handInPlay: mainTable().handInPlay() }); return dealersPayload();
         default: throw new Error('Unknown dealer action');
       }
       onDealersChanged();
       return dealersPayload();
     });
     on('dealer:tip', ({ amount }) => {
+      const table = seatedAt('Sit down to tip'); // the copy the tip button shows
+      const { desk } = table;
       const idx = table.seatOf(id);
-      if (idx === null) throw new Error('Sit down to tip');
       if (table.inLiveHand(id)) throw new Error('Tip between hands, or after you pack');
       if (table.unsaved.has(id)) throw new Error('Your last hand is still being saved — try again in a moment');
       if (!TIP_AMOUNTS.includes(amount)) throw new Error('Pick 10, 50 or 100');
@@ -413,7 +505,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       table.addChips(id, -amount, { topUp: false });
       desk.tip({ userId: id, name: u.username, amount });
       // Nothing else may re-render when the gap ends, so push one fresh state then.
-      const t = setTimeout(() => { tipTimers.delete(t); if (!closed) broadcastState(); }, TIP_GAP_MS + 20);
+      const t = setTimeout(() => { tipTimers.delete(t); if (!closed) broadcastState(table.id); }, TIP_GAP_MS + 20);
       t.unref();
       tipTimers.add(t);
       io.to(`user:${id}`).emit('me', meFor(id));
@@ -421,7 +513,8 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     });
     on('admin:kick', ({ userId }) => {
       requireAdmin(socket);
-      if (table.seatOf(userId) === null) throw new Error('That player is not seated');
+      const table = registry.seatedTableOf(userId);
+      if (!table) throw new Error('That player is not seated');
       table.stand(userId); // mid-hand: packs them now, frees the seat when the hand ends
       io.to(`user:${userId}`).emit('toast', { text: 'The admin removed you from the table' });
       broadcastLeaderboard();
@@ -441,7 +534,8 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
         if (partial[k] !== undefined && partial[k] !== '') clean[k] = intIn(partial[k], lo, hi, k);
       }
       const settings = db.setSettings(clean);
-      table.updateSettings(settings);
+      registry.updateTableSettings(MAIN_TABLE_ID, settings); // table settings go to the main table, for now
+      registry.updateDealerSettings(settings);
       return { settings };
     });
     on('admin:modes', ({ enabled }) => {
@@ -450,8 +544,8 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       const known = MODES.map((m) => m.id);
       if (!enabled.every((m) => known.includes(m))) throw new Error('Unknown mode');
       const ids = known.filter((m) => m === 'classic' || enabled.includes(m));
-      db.setEnabledModes(ids);
-      table.setEnabledModes(ids); // a fallback to Classic is persisted by the 'modeId' listener
+      registry.setGlobalModes(ids);
+      registry.setTableModes(MAIN_TABLE_ID, ids); // the admin's list is also the main table's own list, as before
       return { enabled: ids };
     });
     on('admin:setAdmin', ({ userId, value }) => {
@@ -464,10 +558,11 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     });
 
     socket.on('disconnect', () => {
+      unwatch();
       const n = (online.get(id) ?? 1) - 1;
       if (n <= 0) {
         online.delete(id);
-        table.setConnected(id, false);
+        for (const t of allTables()) t.setConnected(id, false); // a no-op where they have no seat
         db.touch(id);
         broadcastLeaderboard();
       } else online.set(id, n);
@@ -478,27 +573,31 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
   let closed = false;
 
   return {
-    server, io, db, table,
+    server, io, db,
+    /** The main table. */
+    get table() { return registry.get(MAIN_TABLE_ID); },
+    tables: registry,
     port: server.address().port,
     /**
-     * Before a restart: deal no new hand and let the one in play finish, for up to maxMs.
+     * Before a restart: deal no new hand at any table and let the hands in play finish, for up to maxMs.
      * Resolves {cancelled} — true when a hand was still in play (it is voided: chips are only saved at hand end).
      */
     drain({ maxMs }) {
       draining = true;
-      table.setPaused('restarting');
+      // A failed save keeps its pause: the registry never idle-closes such a table.
+      for (const t of allTables()) if (t.paused !== 'saveFailed') t.setPaused('restarting');
       io.emit('toast', { text: 'Server restarting after this hand' });
       return new Promise((resolve) => {
         const finish = (cancelled) => {
-          table.off('change', check);
+          registry.off('table:change', check);
           clearTimeout(timer);
           if (cancelled) io.emit('toast', { text: 'Server restarting — the hand in progress is cancelled, chips are back to where they were' });
-          if (pendingSave) console.error('[teen-patti] UNSAVED HAND', JSON.stringify(pendingSave));
+          for (const [tid, r] of pendingSaves) console.error(`[teen-patti] UNSAVED HAND at table ${tid}`, JSON.stringify(r));
           resolve({ cancelled });
         };
-        const check = () => { if (table.phase !== 'playing') finish(false); };
+        const check = () => { if (!allTables().some((t) => t.phase === 'playing')) finish(false); };
         const timer = setTimeout(() => finish(true), maxMs);
-        table.on('change', check);
+        registry.on('table:change', check);
         check();
       });
     },
@@ -507,7 +606,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       closed = true;
       for (const t of tipTimers) clearTimeout(t);
       tipTimers.clear();
-      table.destroy();
+      registry.destroy();
       io.disconnectSockets(true);
       const done = new Promise((resolve) => io.close(() => resolve()));
       server.closeAllConnections();

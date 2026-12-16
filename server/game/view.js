@@ -85,6 +85,8 @@ export function buildView(table, userId) {
         : desk.tipWait(userId) > 0 ? 'Wait a moment before tipping again'
           : table.seats[mySeat].chips < TIP_AMOUNTS[0] ? 'Not enough chips' : null;
   return {
+    tableId: table.id ?? null,
+    tableName: table.name ?? null,
     phase: table.phase,
     dealer: { id: dl.id, name: dl.name, builtin: !!dl.builtin, level: desk.level, levels: dl.levels, versions: dl.versions },
     dealerShift: { hand: desk.handsThisShift, of: table.settings.dealerShiftHands ?? null },

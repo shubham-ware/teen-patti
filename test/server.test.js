@@ -28,7 +28,7 @@ async function start(opts = {}) {
     sockets.push(s);
     s.latest = null;
     s.on('state', (st) => { s.latest = st; });
-    s.on('connect', () => resolve(s));
+    s.on('connect', () => s.emit('table:open', { tableId: 1 }, () => resolve(s))); // watch the main table
     s.on('connect_error', reject);
   });
   return { app, base, post, sock };
