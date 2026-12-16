@@ -32,6 +32,7 @@ const dealerSettings = (s = {}) => Object.fromEntries(
 export class Table extends EventEmitter {
   constructor({ settings, clock = realClock, deckFn = () => shuffle(createDeck()), handNumber = 0, nextHandNumber = null, timing = {}, modeId = 'classic', enabledModes = MODES.map((m) => m.id), desk }) {
     super();
+    this.game = 'teenpatti';
     this.enabledModes = [...new Set([...enabledModes, 'classic'])];
     if (!this.enabledModes.includes(modeId)) modeId = 'classic';
     this.vote = null; // live vote to change the mode, see proposeMode
