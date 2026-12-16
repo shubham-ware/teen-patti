@@ -29,7 +29,7 @@ export function createAdmin({ send, getMe, images, getToken }) {
     const btn = $('admin-close-table');
     if (!btn.classList.contains('armed')) { btn.classList.add('armed'); btn.textContent = 'Tap again to close'; return; }
     const r = await send('admin:closeTable', { tableId });
-    if (r.ok) { toast('Table closed'); tableId = MAIN; }
+    if (r.ok) { toast('Closing the table'); tableId = MAIN; }
     refresh();
   });
 
