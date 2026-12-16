@@ -229,6 +229,40 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
   const pendingState = new Set(); // table ids with a state push queued for the end of this tick
   const lastSeated = new Map(); // tableId -> user ids seated at its last push: they get one more `me` after standing
   /** Each watcher gets the table as they may see it; everyone seated there (or just gone) gets their `me`. */
+  const awayPrompts = new Map(); // tableId -> Map(userId -> { key, kind }) of the alerts last sent
+  /** Who is being waited on at this table: the target of a side-show request, else the player whose turn it is. */
+  const promptsFor = (table) => {
+    const out = new Map();
+    if (table.phase !== 'playing') return out;
+    const h = table.hand;
+    const now = table.clock.now();
+    if (h.sideshow) {
+      const to = h.players[h.sideshow.to]?.userId;
+      if (to != null) {
+        out.set(to, {
+          kind: 'sideshow', fromName: table.seats[h.sideshow.from]?.name,
+          endsIn: Math.max(0, h.sideshow.endsAt - now), key: `sideshow:${h.sideshow.from}:${h.sideshow.endsAt}`,
+        });
+      }
+    } else if (h.turnEndsAt != null) {
+      const uid = h.players[h.turn]?.userId;
+      if (uid != null) out.set(uid, { kind: 'turn', endsIn: Math.max(0, h.turnEndsAt - now), key: `turn:${h.turnId}` });
+    }
+    return out;
+  };
+  /** Tell players who are waited on, and no longer waited on, at this table; only changes are sent. */
+  const pushAway = (table) => {
+    const next = promptsFor(table);
+    const prev = awayPrompts.get(table.id) ?? new Map();
+    for (const [uid, p] of next) {
+      if (prev.get(uid)?.key === p.key) continue;
+      const { key, ...rest } = p;
+      io.to(`user:${uid}`).emit('away', { tableId: table.id, tableName: table.name, ...rest });
+    }
+    for (const uid of prev.keys()) if (!next.has(uid)) io.to(`user:${uid}`).emit('away:clear', { tableId: table.id });
+    if (next.size) awayPrompts.set(table.id, next);
+    else awayPrompts.delete(table.id);
+  };
   const pushState = (tableId) => {
     const table = registry.get(tableId);
     if (!table) return;
@@ -241,6 +275,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     const seated = table.seatedUserIds();
     for (const uid of new Set([...seated, ...(lastSeated.get(tableId) ?? [])])) sendMe(uid);
     lastSeated.set(tableId, seated);
+    pushAway(table);
   };
   const broadcastState = (tableId) => {
     if (pendingState.has(tableId)) return;
@@ -269,6 +304,8 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     watchers.delete(tableId);
     for (const uid of lastSeated.get(tableId) ?? []) sendMe(uid); // stood up as it closed
     lastSeated.delete(tableId);
+    for (const uid of awayPrompts.get(tableId)?.keys() ?? []) io.to(`user:${uid}`).emit('away:clear', { tableId });
+    awayPrompts.delete(tableId);
   });
   // The lobby list goes out at most once a second, and only when it changed; a change inside the window is sent at its end.
   const LOBBY_GAP_MS = 1000;
