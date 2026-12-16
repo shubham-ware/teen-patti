@@ -31,6 +31,8 @@ export async function start(opts = {}) {
     s.latest = null;
     s.on('state', (st) => { s.latest = st; s.states.push(st); });
     s.on('event', (e) => s.events.push(e));
+    s.lobbyEvents = 0;
+    s.on('lobby', (rows) => { s.lobbyRows = rows; s.lobbyEvents++; });
     s.on('me', (m) => { s.me = m; });
     s.once('connect', () => {
       if (open === null) return resolve(s);

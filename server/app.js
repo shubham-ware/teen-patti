@@ -6,7 +6,7 @@ import { Server } from 'socket.io';
 import { openDb, MAIN_TABLE_ID } from './db.js';
 import { register, login, hashPin, validatePin, publicUser } from './auth.js';
 import { TableRegistry } from './game/registry.js';
-import { MODES } from './game/modes.js';
+import { MODES, modeById } from './game/modes.js';
 import { buildView } from './game/view.js';
 import { TIP_AMOUNTS, TIP_GAP_MS } from './game/dealers.js';
 import { MAX_IMAGE_BYTES, sniffImage, createImageStore } from './dealer-images.js';
@@ -143,7 +143,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
   async function serveStatic(req, res, path) {
     let rel;
     try { rel = decodeURIComponent(path); } catch { rel = '/'; }
-    if (rel === '/' || rel === '/admin') rel = '/index.html';
+    if (rel === '/' || rel === '/admin' || /^\/t\/\d+$/.test(rel)) rel = '/index.html';
     const file = SHARED[rel] ?? normalize(join(PUBLIC_DIR, rel));
     if (!SHARED[rel] && (!file.startsWith(PUBLIC_DIR) || file.includes(`${sep}..`))) { res.writeHead(404); return res.end('Not found'); }
     try {
@@ -256,8 +256,31 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     } else io.to(room).emit('event', e);
   });
   registry.on('closed', (tableId) => {
+    io.to(`table:${tableId}`).emit('tableClosed', { tableId });
+    for (const s of watchers.get(tableId) ?? []) {
+      s.leave(`table:${tableId}`);
+      s.data.tableId = null;
+    }
+    watchers.delete(tableId);
     for (const uid of lastSeated.get(tableId) ?? []) sendMe(uid); // stood up as it closed
     lastSeated.delete(tableId);
+  });
+  // The lobby list goes out at most once a second, and only when it changed; a change inside the window is sent at its end.
+  const LOBBY_GAP_MS = 1000;
+  let lobbyJson = null;
+  let lobbySentAt = 0;
+  let lobbyTimer = null;
+  registry.on('changed', () => {
+    if (lobbyTimer) return;
+    lobbyTimer = setTimeout(() => {
+      lobbyTimer = null;
+      const rows = registry.list();
+      const json = JSON.stringify(rows);
+      if (json === lobbyJson) return;
+      lobbyJson = json;
+      lobbySentAt = Date.now();
+      io.to('lobby').emit('lobby', rows);
+    }, Math.max(0, lobbySentAt + LOBBY_GAP_MS - Date.now()));
   });
   // Hands whose result couldn't be written: each such table stays paused until an admin's Resume saves it.
   const pendingSaves = new Map(); // tableId -> hand result
@@ -367,8 +390,10 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     on('lobby:open', () => {
       unwatch();
       socket.join('lobby');
-      return { tables: registry.list() };
+      const modes = db.getEnabledModes().map((mid) => ({ id: mid, name: modeById(mid).name }));
+      return { tables: registry.list(), modes };
     });
+    on('table:create', ({ name, modeId, boot }) => ({ tableId: registry.create({ name, modeId, boot, createdBy: id }) }));
 
     on('sit', ({ seat }) => {
       const table = watched();
@@ -617,6 +642,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     async close() {
       if (closed) return;
       closed = true;
+      clearTimeout(lobbyTimer);
       for (const t of tipTimers) clearTimeout(t);
       tipTimers.clear();
       registry.destroy();
