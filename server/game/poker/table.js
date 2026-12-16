@@ -40,6 +40,7 @@ export class PokerTable extends EventEmitter {
     this.resultEndsAt = null;
     this.timer = null; // countdown / result timer
     this.turnTimer = null;
+    this.runoutTimer = null; // the pause before each street of a runout
     this.paused = null; // null | 'saveFailed' | 'restarting' | 'closing': no new hand is dealt while set
     this.unsaved = new Set(); // userIds with a hand result that failed to save (set by the app)
   }
@@ -88,7 +89,8 @@ export class PokerTable extends EventEmitter {
     const p = this.hand?.players[idx];
     if (this.phase === 'playing' && p) {
       this.seats[idx].leaving = true;
-      if (!p.folded) this._forceFold(idx, 'left');
+      // All-in: nothing left to decide, so they stay in for the showdown; the seat frees after the result.
+      if (!p.folded && !p.allIn) this._forceFold(idx, 'left');
       this._changed();
       return;
     }
@@ -222,6 +224,7 @@ export class PokerTable extends EventEmitter {
       turnId: 0,
       turnEndsAt: null,
       turnMs: turnSeconds * 1000,
+      runout: false, // the rest of the board is being dealt with nobody left to bet
       log: [],
     };
     this.phase = 'playing';
@@ -229,7 +232,8 @@ export class PokerTable extends EventEmitter {
     this._emit({ type: 'deal', order });
     this._postBlind(sbSeat, smallBlind);
     this._postBlind(bbSeat, bigBlind);
-    this._setTurn(this._nextToAct(bbSeat));
+    if (this._roundDone()) this._endRound(); // blinds put everyone but one all-in: nobody can bet
+    else this._setTurn(this._nextToAct(bbSeat));
     this._changed();
   }
 
@@ -340,7 +344,8 @@ export class PokerTable extends EventEmitter {
       fold: true,
       check: toCall === 0,
       call: toCall > 0 ? Math.min(toCall, chips) : null,
-      raise: max > h.currentBet ? { min: Math.min(h.currentBet + h.minRaise, max), max } : null,
+      // Acted since the last full raise: only a short all-in raised since, which does not reopen the betting.
+      raise: !p.acted && max > h.currentBet ? { min: Math.min(h.currentBet + h.minRaise, max), max } : null,
     };
   }
 
@@ -384,6 +389,7 @@ export class PokerTable extends EventEmitter {
       case 'raise': {
         const to = Number(amount);
         const max = p.bet + chips;
+        if (p.acted) fail('You can only call or fold');
         if (!Number.isInteger(to)) fail('Enter an amount to raise to');
         if (max <= h.currentBet) fail('Not enough chips to raise');
         if (to > max) fail('Not enough chips');
@@ -414,6 +420,7 @@ export class PokerTable extends EventEmitter {
   _afterMove(seat) {
     const h = this.hand;
     if (this._live().length === 1) { this._winByFold(); return; }
+    if (h.runout) return; // the board is running out: nobody acts any more
     if (this._roundDone()) { this._endRound(); return; }
     if (h.turn === seat) this._setTurn(this._nextToAct(seat));
   }
@@ -429,12 +436,29 @@ export class PokerTable extends EventEmitter {
     const h = this.hand;
     this._clearTurnTimer();
     h.turn = null;
-    // Nobody left to bet against: the rest of the board comes out at once.
-    do {
-      if (h.street === 'river') { this._showdown(); return; }
-      this._dealStreet();
-    } while (this._roundDone());
+    if (h.street === 'river') { this._showdown(); return; }
+    if (this._actors().length <= 1) { this._runout(); return; }
+    this._dealStreet();
     this._setTurn(this._nextToAct(h.button));
+  }
+
+  /** Nobody left to bet against: one street per `timing.runout` ms, no turn, then showdown. */
+  _runout() {
+    const h = this.hand;
+    h.runout = true;
+    this.runoutTimer = this.clock.setTimeout(() => {
+      this.runoutTimer = null;
+      if (this.hand !== h || this.phase !== 'playing') return;
+      this._dealStreet();
+      if (h.street === 'river') this._showdown();
+      else this._runout();
+      this._changed();
+    }, this.timing.runout);
+  }
+
+  _clearRunoutTimer() {
+    if (this.runoutTimer) this.clock.clearTimeout(this.runoutTimer);
+    this.runoutTimer = null;
   }
 
   _dealStreet() {
@@ -500,6 +524,7 @@ export class PokerTable extends EventEmitter {
     if (this.phase !== 'playing') return; // a hand settles exactly once
     const h = this.hand;
     this._clearTurnTimer();
+    this._clearRunoutTimer();
     h.turn = null;
     this._deck = null;
     const pot = this._pot();
@@ -578,6 +603,7 @@ export class PokerTable extends EventEmitter {
   destroy() {
     if (this.timer) this.clock.clearTimeout(this.timer);
     this._clearTurnTimer();
+    this._clearRunoutTimer();
     this.removeAllListeners();
   }
 }
