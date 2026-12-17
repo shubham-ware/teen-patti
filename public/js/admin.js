@@ -74,7 +74,7 @@ export function createAdmin({ send, getMe, images, getToken }) {
     $('admin-paused').hidden = r.paused !== 'saveFailed';
     renderUsers(r.users);
     paintGame(r.table.game === 'poker');
-    renderModes(r.modes ?? []);
+    renderModes(r.modes ?? [], r.table.game === 'poker');
     if (r.table.game !== 'poker' && !$('dealer-list').contains(document.activeElement) && !$('dealer-list').querySelector('.dealer-confirm')) refreshDealers(); // don't wipe an edit or a pending delete
     fillForm(tableForm, r.table.settings);
     fillForm(form, { ...r.settings, ...r.defaults });
@@ -212,9 +212,10 @@ export function createAdmin({ send, getMe, images, getToken }) {
     if (r.ok) toast(changeNowMessage(r.shift));
   });
 
-  function renderModes(modes) {
+  function renderModes(modes, poker = false) {
     // global list: what can be offered anywhere
     renderChecklist($('admin-modes'), modes, (m) => m.global, () => false, async (enabled) => send('admin:modes', { enabled }));
+    if (poker) return; // no per-table modes at a poker table (that section is hidden)
     // this table's own list: a mode off globally is shown off and can't be ticked, but the table keeps its own
     // flag for it (sent back unchanged), so turning the mode on globally again brings it back here
     const ownOff = modes.filter((m) => !m.global && m.enabled).map((m) => m.id);

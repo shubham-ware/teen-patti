@@ -148,7 +148,10 @@ test('Teen Patti actions at a poker table are refused', async () => {
   const list = await call(admin, 'admin:users', { tableId: tid });
   assert.equal(list.ok, true, list.error);
   assert.deepEqual(list.table, { id: tid, game: 'poker', settings: { bigBlind: 10, turnSeconds: 30 }, paused: null });
-  assert.deepEqual(list.modes, []);
+  // The global modes list is still sent (the panel's "Modes on offer"); none is on for the poker table itself.
+  assert.ok(list.modes.length > 0);
+  assert.ok(list.modes.some((m) => m.id === 'classic' && m.global === true));
+  assert.ok(list.modes.every((m) => typeof m.global === 'boolean' && m.enabled === false));
   // Admin global changes leave the poker table alone.
   assert.equal((await call(admin, 'admin:settings', { dealerShiftHands: 3 })).ok, true);
   assert.equal((await call(admin, 'admin:modes', { enabled: ['muflis'] })).ok, true);

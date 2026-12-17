@@ -563,7 +563,8 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
           ? { id: table.id, game: table.game, settings: table.settings, paused: table.paused }
           : { id: table.id, settings: table.settings, paused: table.paused },
         paused: table.paused,
-        modes: poker ? [] : MODES.map((m) => ({ id: m.id, name: m.name, global: global.includes(m.id), enabled: own.includes(m.id) })),
+        // A poker table has no modes of its own, but the panel's global list still comes with it.
+        modes: MODES.map((m) => ({ id: m.id, name: m.name, global: global.includes(m.id), enabled: !poker && own.includes(m.id) })),
       };
     });
     on('admin:resume', ({ tableId }) => {
