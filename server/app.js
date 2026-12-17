@@ -496,7 +496,11 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       const betAt = registry.sideBetTableOf(id);
       if (betAt && betAt !== table) throw new Error(`You have a side-bet at ${betAt.name} — sit down once it ends`);
       // One seat at a time: sitting here moves them, chips and all. A live hand elsewhere is never packed for them.
-      if (from?.inLiveHand(id)) throw new Error(`Finish or pack your hand at ${from.name} first`);
+      if (from?.inLiveHand(id)) throw new Error(`Finish or ${isPoker(from) ? 'fold' : 'pack'} your hand at ${from.name} first`);
+      // Still in a hand at a seat they are leaving (all-in, or the board running out): its result isn't in their
+      // chips yet, so a new seat would start short of it.
+      const playing = allTables().find((t) => t.inLiveHand(id));
+      if (playing) throw new Error(`Your hand at ${playing.name} is still being played — sit down once it ends`);
       const u = db.getUser(id);
       table.sit(id, u.username, liveChips(u), seat ?? undefined); // throws before changing anything
       from?.stand(id);
@@ -666,7 +670,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       requireAdmin(socket);
       const table = registry.seatedTableOf(userId);
       if (!table) throw new Error('That player is not seated');
-      table.stand(userId); // mid-hand: packs them now, frees the seat when the hand ends
+      table.stand(userId); // mid-hand: out of the hand now (a poker player with no decision left stays in to the showdown); the seat frees when it ends
       io.to(`user:${userId}`).emit('toast', { text: 'The admin removed you from the table' });
       broadcastLeaderboard();
     });

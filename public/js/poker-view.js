@@ -409,9 +409,11 @@ export function createPokerView({ send, getMe = () => null, onScreen = () => tru
     flag.textContent = 'YOUR TURN';
     actionBar.appendChild(flag);
     const pri = row('act-pri');
+    // A call that takes every chip is an all-in, labelled as the raise button labels one.
+    const callLabel = a.call != null && a.call === mine.chips ? `All-in ${fmt(a.call)}` : `Call ${fmt(a.call ?? 0)}`;
     pri.append(
       btn('Fold', '', 'btn-red', () => act('fold'), a.fold),
-      a.check ? btn('Check', '', 'btn-green', () => act('check')) : btn(`Call ${fmt(a.call ?? 0)}`, '', 'btn-green', () => act('call'), a.call != null),
+      a.check ? btn('Check', '', 'btn-green', () => act('check')) : btn(callLabel, '', 'btn-green', () => act('call'), a.call != null),
     );
     if (a.raise) {
       const { sec, go } = raiseControl(v, a);

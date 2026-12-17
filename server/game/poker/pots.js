@@ -2,27 +2,34 @@
  * Split everything put in into a main pot and one side pot per all-in level.
  * `contributed` covers every player dealt in (folded included); `live` is the seats
  * not folded; `allIn` the live seats that are all-in.
+ * Chips nobody live can win (a folded stack above every all-in) go back to whoever put them in:
+ * one pot per such seat, only that seat eligible, after the others. Nobody wins more than they matched.
  */
 export function buildPots(contributed, live, allIn = []) {
   const entries = Object.entries(contributed).map(([s, c]) => [Number(s), c]);
   const caps = [...new Set(allIn.map((s) => contributed[s]))].sort((a, b) => a - b);
   caps.push(Infinity);
   const pots = [];
+  const refunds = {};
   let prev = 0;
   for (const cap of caps) {
-    let amount = 0;
-    for (const [, c] of entries) amount += Math.max(0, Math.min(c, cap) - prev);
     const eligible = live
       .filter((s) => !allIn.includes(s) || contributed[s] >= cap)
       .sort((a, b) => a - b);
+    let amount = 0;
+    for (const [s, c] of entries) {
+      const chunk = Math.max(0, Math.min(c, cap) - prev);
+      amount += chunk;
+      if (!eligible.length && chunk > 0) refunds[s] = (refunds[s] ?? 0) + chunk;
+    }
     prev = cap;
-    if (amount === 0) continue;
+    if (amount === 0 || !eligible.length) continue;
     const last = pots[pots.length - 1];
-    // Same eligible set as the pot before it: one pot. Chips nobody live can win
-    // (a folded stack above every all-in) stay with the pot below.
-    if (last && (eligible.length === 0 || last.eligible.join() === eligible.join())) last.amount += amount;
+    // Same eligible set as the pot before it: one pot.
+    if (last && last.eligible.join() === eligible.join()) last.amount += amount;
     else pots.push({ amount, eligible });
   }
+  for (const [s, amount] of Object.entries(refunds)) pots.push({ amount, eligible: [Number(s)] });
   return pots;
 }
 

@@ -11,6 +11,8 @@ const NEXT_STREET = { preflop: 'flop', flop: 'turn', turn: 'river' };
 const STREET_CARDS = { flop: 3, turn: 1, river: 1 };
 
 const fail = (msg) => { throw new GameError(msg); };
+// Teen Patti moves: refused here as not available rather than unknown.
+const TEEN_PATTI_ACTIONS = new Set(['see', 'pack', 'chaal', 'show', 'sideshow', 'sideshowReply']);
 
 /**
  * Authoritative No-Limit Texas Hold'em table. Pure game logic: no sockets, no DB.
@@ -89,8 +91,9 @@ export class PokerTable extends EventEmitter {
     const p = this.hand?.players[idx];
     if (this.phase === 'playing' && p) {
       this.seats[idx].leaving = true;
-      // All-in: nothing left to decide, so they stay in for the showdown; the seat frees after the result.
-      if (!p.folded && !p.allIn) this._forceFold(idx, 'left');
+      // No decision left (all-in, or the board is running out): they stay in for the showdown and are paid;
+      // the seat frees after the result. Anyone else is folded now.
+      if (!p.folded && !p.allIn && !this.hand.runout) this._forceFold(idx, 'left');
       this._changed();
       return;
     }
@@ -350,6 +353,7 @@ export class PokerTable extends EventEmitter {
   }
 
   act(userId, { type, amount, seq } = {}) {
+    if (TEEN_PATTI_ACTIONS.has(type)) fail('Not available at a poker table');
     if (this.phase !== 'playing') fail('No hand in progress');
     const h = this.hand;
     const seat = this.seatOf(userId);
@@ -477,34 +481,51 @@ export class PokerTable extends EventEmitter {
 
   // ---------- settling ----------
 
-  _pot() {
-    return this.hand.order.reduce((a, i) => a + this.hand.players[i].contributed, 0);
+  _contributed() {
+    return Object.fromEntries(this.hand.order.map((i) => [i, this.hand.players[i].contributed]));
   }
 
-  /** The last player standing takes everything without showing. */
+  /**
+   * The last player standing takes the pot without showing: at most what each other player matched.
+   * Chips above the winner's own contribution (a raise folded by standing) go back to whoever put them in.
+   */
   _winByFold() {
     const [seat] = this._live();
-    const pot = this._pot();
+    const pots = buildPots(this._contributed(), [seat], [seat]);
     this._finish({
-      reason: 'fold', awards: { [seat]: pot }, wonSeats: [seat], pots: [{ amount: pot, winners: [seat] }], reveals: {}, hands: {}, handName: null, best: {},
+      reason: 'fold',
+      awards: awardPots(pots, () => 0, this.hand.order),
+      won: { [seat]: pots.find((p) => p.eligible[0] === seat)?.amount ?? 0 },
+      wonSeats: [seat],
+      pots: pots.map((p) => ({ amount: p.amount, winners: p.eligible })),
+      reveals: {},
+      hands: {},
+      handName: null,
+      best: {},
     });
   }
 
   _showdown() {
     const h = this.hand;
     const live = this._live();
-    const contributed = Object.fromEntries(h.order.map((i) => [i, h.players[i].contributed]));
+    const contributed = this._contributed();
     const allIn = live.filter((i) => h.players[i].allIn);
     const ranks = Object.fromEntries(live.map((i) => [i, rank7([...h.players[i].cards, ...h.board])]));
     const compare = (a, b) => compareRanks(ranks[a], ranks[b]);
     const awards = {};
+    const won = {}; // chips won from contested pots, by seat
     const wonSeats = new Set();
     const pots = buildPots(contributed, live, allIn).map((pot) => {
       const got = awardPots([pot], compare, h.order);
       const winners = Object.keys(got).map(Number);
       for (const s of winners) awards[s] = (awards[s] ?? 0) + got[s];
-      // A pot only one player could win is their own uncalled bet coming back: not a win.
-      if (pot.eligible.length > 1) for (const s of winners) wonSeats.add(s);
+      // A pot only one player could win is their own chips coming back (an uncalled bet): not a win.
+      if (pot.eligible.length > 1) {
+        for (const s of winners) {
+          wonSeats.add(s);
+          won[s] = (won[s] ?? 0) + got[s];
+        }
+      }
       return { amount: pot.amount, winners: h.order.filter((s) => winners.includes(s)) };
     });
     const top = [...wonSeats].reduce((a, s) => (a === null || compare(s, a) > 0 ? s : a), null);
@@ -512,6 +533,7 @@ export class PokerTable extends EventEmitter {
     this._finish({
       reason: 'showdown',
       awards,
+      won,
       wonSeats: winning,
       pots,
       reveals: Object.fromEntries(live.map((i) => [i, h.players[i].cards])),
@@ -521,17 +543,21 @@ export class PokerTable extends EventEmitter {
     });
   }
 
-  /** Pay out `awards` ({seat: chips}), record the result and start the result timer. */
-  _finish({ reason, awards, wonSeats, pots, reveals, hands, handName, best }) {
+  /**
+   * Pay out `awards` ({seat: chips back}), record the result and start the result timer. `won` ({seat: chips})
+   * is what the winners took from contested pots: the pot reported is their sum, so chips handed back to
+   * whoever put them in never count as won.
+   */
+  _finish({ reason, awards, won, wonSeats, pots, reveals, hands, handName, best }) {
     if (this.phase !== 'playing') return; // a hand settles exactly once
     const h = this.hand;
     this._clearTurnTimer();
     this._clearRunoutTimer();
     h.turn = null;
     this._deck = null;
-    const pot = this._pot();
+    const pot = wonSeats.reduce((a, seat) => a + won[seat], 0);
     for (const [seat, amount] of Object.entries(awards)) this.seats[seat].chips += amount;
-    const winners = wonSeats.map((seat) => ({ seat, userId: h.players[seat].userId, name: this.seats[seat].name, amount: awards[seat] }));
+    const winners = wonSeats.map((seat) => ({ seat, userId: h.players[seat].userId, name: this.seats[seat].name, amount: won[seat] }));
     const deltas = {};
     const stats = {};
     for (const i of h.order) {

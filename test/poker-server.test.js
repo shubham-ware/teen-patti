@@ -5,6 +5,7 @@ import { openDb } from '../server/db.js';
 import { TableRegistry, IDLE_CLOSE_MS } from '../server/game/registry.js';
 import { PokerTable } from '../server/game/poker/table.js';
 import { fakeClock } from './helpers.js';
+import { stackPokerDeck } from './poker-helpers.js';
 
 const TIMING = { ...FAST, runout: 20 };
 const start = (opts = {}) => startApp({ timing: TIMING, ...opts });
@@ -102,7 +103,7 @@ test('moving from a poker seat to a Teen Patti seat carries the chips', async ()
   await seatAndDealAt(tid, socks);
   // Mid-hand: refused, and the hand is untouched.
   await call(a, 'table:open', { tableId: 1 });
-  assert.deepEqual(await call(a, 'sit', { seat: 0 }), { ok: false, error: 'Finish or pack your hand at Hold first' });
+  assert.deepEqual(await call(a, 'sit', { seat: 0 }), { ok: false, error: 'Finish or fold your hand at Hold first' });
   assert.equal(poker.phase, 'playing');
   assert.equal(app.table.seatOf(aId), null);
   assert.equal((await fold(socks, poker)).ok, true);
@@ -122,6 +123,33 @@ test('moving from a poker seat to a Teen Patti seat carries the chips', async ()
   await until(() => a.me.tableId === tid && a.me.chips === pokerChips);
 });
 
+test('a player still in a hand at a seat they are leaving cannot sit anywhere until it ends', async () => {
+  const { app, users } = await start();
+  const socks = await users('Ana', 'Ben');
+  const [a, b] = socks;
+  const aId = a.me.id;
+  const tid = pokerTable(app);
+  const poker = app.tables.get(tid);
+  // Heads-up, deal order Ben then Ana (the button): Ana gets aces, Ben 2-7.
+  poker.deckFn = () => stackPokerDeck({ 0: 'AS AH', 1: '2H 7S' }, [1, 0], 'KC 8D 9H 4S 3D');
+  await seatAndDealAt(tid, socks);
+  assert.equal(turnSock(socks, poker), a);
+  assert.equal((await call(a, 'act', { type: 'raise', amount: 10000, seq: poker.hand.seq })).ok, true); // all-in
+  assert.equal((await call(a, 'stand', {})).ok, true); // all-in: still in the hand; the seat frees after it
+  assert.equal(poker.inLiveHand(aId), true);
+  const refusal = { ok: false, error: 'Your hand at Hold is still being played — sit down once it ends' };
+  await call(a, 'table:open', { tableId: 1 });
+  assert.deepEqual(await call(a, 'sit', { seat: 0 }), refusal);
+  assert.equal(app.table.seatOf(aId), null);
+  // Ben calls: both all-in, the board runs out and Ana's aces win.
+  assert.equal((await call(b, 'act', { type: 'call', seq: poker.hand.seq })).ok, true);
+  await until(() => app.db.maxHandId() === 1);
+  assert.equal(app.db.getUser(aId).chips, 20000);
+  assert.equal((await call(a, 'sit', { seat: 0 })).ok, true);
+  assert.equal(app.table.seats[0].chips, 20000); // the winnings came along
+  await until(() => a.me.tableId === 1 && a.me.chips === 20000);
+});
+
 test('Teen Patti actions at a poker table are refused', async () => {
   const { app, users } = await start();
   const [admin, b, c] = await users('Ana', 'Ben', 'Cy'); // Ana registered first: the admin
@@ -136,6 +164,8 @@ test('Teen Patti actions at a poker table are refused', async () => {
   await refused(admin, 'mode:vote', { yes: true });
   await refused(admin, 'friendlyShow', { seat: 1 });
   await refused(admin, 'friendlyReply', { accept: true });
+  for (const type of ['see', 'chaal', 'show', 'sideshow', 'sideshowReply']) await refused(admin, 'act', { type, seq: 0 });
+  assert.deepEqual(await call(admin, 'act', { type: 'dance', seq: 0 }), { ok: false, error: 'No hand in progress' });
   await refused(admin, 'admin:tableModes', { tableId: tid });
   await refused(admin, 'admin:dealers', { tableId: tid });
   await refused(admin, 'admin:dealer', { op: 'changeNow', tableId: tid });

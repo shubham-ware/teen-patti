@@ -34,6 +34,25 @@ test('merges consecutive bands with the same eligible set; drops empty pots', ()
   // an all-in whose band is covered by nobody else's extra still merges when eligibility matches
   assert.deepEqual(buildPots({ 0: 100, 1: 100 }, [0, 1], [0, 1]), [{ amount: 200, eligible: [0, 1] }]);
 });
+test('chips nobody live can win go back to whoever put them in, not to the pot below', () => {
+  // A folded raise of 5,000 over two all-ins for 100 and 200: the 4,800 above both all-ins is the folder's own.
+  assert.deepEqual(buildPots({ 0: 5000, 1: 100, 2: 200 }, [1, 2], [1, 2]), [
+    { amount: 300, eligible: [1, 2] },
+    { amount: 200, eligible: [2] },        // seat 0's 100 between the all-ins: seat 2 matched it
+    { amount: 4800, eligible: [0] },       // back to seat 0
+  ]);
+  // Two folders above every all-in: each gets back its own chips above it.
+  assert.deepEqual(buildPots({ 0: 5000, 1: 100, 2: 200, 3: 1000 }, [1, 2], [1, 2]), [
+    { amount: 400, eligible: [1, 2] },
+    { amount: 300, eligible: [2] },
+    { amount: 4800, eligible: [0] },
+    { amount: 800, eligible: [3] },
+  ]);
+  // A fold win capped at the winner's own contribution: everything above it goes back.
+  assert.deepEqual(buildPots({ 0: 5000, 1: 10 }, [1], [1]), [{ amount: 20, eligible: [1] }, { amount: 4990, eligible: [0] }]);
+  assert.deepEqual(buildPots({ 0: 5000, 1: 100, 2: 10 }, [1], [1]),
+    [{ amount: 210, eligible: [1] }, { amount: 4900, eligible: [0] }]);
+});
 test('a live player who has not yet put chips in is eligible for every pot', () => {
   assert.deepEqual(buildPots({ 0: 50, 1: 200, 2: 0 }, [0, 1, 2], [0]),
     [{ amount: 100, eligible: [0, 1, 2] }, { amount: 150, eligible: [1, 2] }]);
@@ -70,10 +89,18 @@ test('awards always add up to what was put in', () => {
     const total = Object.values(contributed).reduce((a, b) => a + b, 0);
     assert.equal(Object.values(awards).reduce((a, b) => a + b, 0), total, ctx);
     const eligibleAny = new Set(pots.flatMap((p) => p.eligible));
+    const topLive = Math.max(...live.map((s) => contributed[s]));
+    const everyLiveAllIn = live.every((s) => allIn.includes(s));
     for (const s of Object.keys(awards).map(Number)) {
-      assert.ok(live.includes(s), `${ctx} seat ${s} not live`);
       assert.ok(eligibleAny.has(s), `${ctx} seat ${s} not eligible`);
       assert.ok(awards[s] > 0, ctx);
+      // A folded seat only ever gets its own chips back: those above every live (all-in) player.
+      if (!live.includes(s)) assert.equal(awards[s], everyLiveAllIn ? contributed[s] - topLive : -1, `${ctx} seat ${s} not live`);
+    }
+    // An all-in player wins at most what each other player matched.
+    for (const s of allIn) {
+      const matched = seats.reduce((a, t) => a + Math.min(contributed[t], contributed[s]), 0);
+      assert.ok((awards[s] ?? 0) <= matched, `${ctx} seat ${s} won more than it matched`);
     }
   }
 });

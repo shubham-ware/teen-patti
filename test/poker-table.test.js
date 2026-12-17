@@ -252,6 +252,19 @@ test('a stale seq is refused; acting out of turn is refused', () => {
   assert.throws(() => act(2, 'check'), { message: 'No hand in progress' });
 });
 
+test('a Teen Patti move at a poker table is not available; a made-up one is unknown', () => {
+  const { table, act } = pokerSetup(3);
+  for (const type of ['see', 'pack', 'chaal', 'show', 'sideshow', 'sideshowReply']) {
+    assert.throws(() => act(0, type), { message: 'Not available at a poker table' }, type);
+    assert.throws(() => act(1, type), { message: 'Not available at a poker table' }, `${type}, not your turn`);
+  }
+  assert.throws(() => act(0, 'dance'), { message: 'Unknown action' });
+  assert.equal(table.hand.turn, 0);
+  assert.equal(table.seats[0].chips, 10000); // nothing moved
+  act(0, 'fold'); act(1, 'fold');            // between hands too
+  assert.throws(() => table.act('p0', { type: 'chaal' }), { message: 'Not available at a poker table' });
+});
+
 test('a player cannot bet more than they have', () => {
   const { table, act } = pokerSetup(3, { chips: [500, 10000, 10000] });
   assert.deepEqual(table.actionsFor('p0').raise, { min: 20, max: 500 });
