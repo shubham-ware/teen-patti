@@ -17,6 +17,10 @@
 .pk-board .card.empty .card-inner { visibility: hidden; }
 .pk-center { gap: 6px; top: 48%; transform: translate(-50%, -50%) scale(var(--cs, 1)); }
 .pk-pots { color: var(--gold-3); font-weight: 700; }
+/* your own chips in this hand, beside the pot */
+.pk-mine[hidden] { display: none; }
+.pk-mine { border-color: rgba(255,255,255,.22); }
+.pk-mine b { font-size: clamp(1rem, 2.2vw, 1.4rem); color: #fff; }
 
 /* two hole cards, not three */
 .poker-room .spot-cards .card:nth-child(1) { transform: rotate(-6deg); }

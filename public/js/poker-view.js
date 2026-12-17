@@ -1,5 +1,6 @@
 import { cardEl, setCard, chipEl, fmt } from './cards.js';
 import { flyCardBack, flyChips, confetti, banner, speed, toast } from './fx.js';
+import { actionText } from './poker-action-text.js';
 import { sfx } from './sound.js';
 import { potLine } from './poker-pot-line.js';
 import { hueOf, initials, setChips, showSession } from './seat-ui.js';
@@ -337,6 +338,10 @@ export function createPokerView({ send, getMe = () => null, onScreen = () => tru
     const line = $('pk-pots');
     line.textContent = potLine(v.pots ?? []);
     line.hidden = !line.textContent;
+    // How much of your money is in this hand, all rounds together.
+    const mine = v.phase === 'playing' && v.me.inHand ? v.seats[v.me.seat]?.contributed ?? 0 : 0;
+    $('pk-mine').hidden = !(mine > 0);
+    $('pk-mine-amt').textContent = fmt(mine);
     $('pk-blinds').textContent = `Blinds ${fmt(v.settings.smallBlind)}/${fmt(v.settings.bigBlind)}`;
   }
 
@@ -538,6 +543,11 @@ export function createPokerView({ send, getMe = () => null, onScreen = () => tru
         if (e.kind === 'fold') sfx.pack();
         else if (e.kind === 'check') sfx.chip();
         else if (e.amount > 0) chipsTo(e.seat, e.amount, e.kind === 'call' ? 3 : 5);
+        // Everyone else's move, spelled out: the next to act sees what they're answering. Your own you just made.
+        if (e.seat !== view.me.seat && live()) {
+          const text = actionText(e, nameOf(e.seat));
+          if (text) toast(text);
+        }
         break;
       case 'street':
         sfx.flip();
