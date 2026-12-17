@@ -5,9 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { Server } from 'socket.io';
 import { openDb, MAIN_TABLE_ID } from './db.js';
 import { register, login, hashPin, validatePin, publicUser } from './auth.js';
-import { TableRegistry } from './game/registry.js';
+import { TableRegistry, NOT_AT_POKER } from './game/registry.js';
 import { MODES, modeById } from './game/modes.js';
 import { buildView } from './game/view.js';
+import { buildPokerView } from './game/poker/view.js';
 import { TIP_AMOUNTS, TIP_GAP_MS } from './game/dealers.js';
 import { MAX_IMAGE_BYTES, sniffImage, createImageStore } from './dealer-images.js';
 import { createLockout, formatWait } from './lockout.js';
@@ -21,16 +22,25 @@ const MIME = {
 };
 const SETTING_RANGES = {
   boot: [1, 100000], chaalLimitX: [2, 4096], potLimitX: [4, 1000000], turnSeconds: [10, 120], startingChips: [0, 1000000000],
-  dealerShiftHands: [1, 100], dealerLevelTips: [10, 1000000],
+  dealerShiftHands: [1, 100], dealerLevelTips: [10, 1000000], bigBlind: [2, 100000],
 };
 /** What the admin sets per table. */
 const TABLE_SETTINGS = ['boot', 'chaalLimitX', 'potLimitX', 'turnSeconds'];
+const POKER_TABLE_SETTINGS = ['bigBlind', 'turnSeconds'];
 /** New-table defaults: a table copies them when it's created. */
 const DEFAULT_KEYS = ['chaalLimitX', 'potLimitX', 'turnSeconds'];
 /** Global settings: the defaults, plus what every table shares. */
 const GLOBAL_SETTINGS = ['startingChips', 'dealerShiftHands', 'dealerLevelTips', ...DEFAULT_KEYS];
 export const REACTIONS = ['👍', '😂', '😱', '🔥'];
 const REACT_GAP_MS = 1000; // per user: at most one reaction a second
+const isPoker = (table) => table.game === 'poker';
+/** The view of the table this user may see, by game. */
+const viewFor = (table, userId) => (isPoker(table) ? buildPokerView(table, userId) : buildView(table, userId));
+/** Teen-Patti-only actions: refused before any Teen-Patti-only part of the table is touched. */
+const teenPattiOnly = (table) => {
+  if (isPoker(table)) throw new Error(NOT_AT_POKER);
+  return table;
+};
 
 export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, host = '0.0.0.0', timing, dealersDir = 'data/dealers' } = {}) {
   const db = openDb(dbPath);
@@ -148,7 +158,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
   async function serveStatic(req, res, path) {
     let rel;
     try { rel = decodeURIComponent(path); } catch { rel = '/'; }
-    if (rel === '/' || rel === '/admin' || /^\/t\/\d+$/.test(rel)) rel = '/index.html';
+    if (rel === '/' || rel === '/admin' || /^\/(t|poker)\/\d+$/.test(rel)) rel = '/index.html';
     const file = SHARED[rel] ?? normalize(join(PUBLIC_DIR, rel));
     if (!SHARED[rel] && (!file.startsWith(PUBLIC_DIR) || file.includes(`${sep}..`))) { res.writeHead(404); return res.end('Not found'); }
     try {
@@ -269,7 +279,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     const views = new Map(); // userId -> view: two tabs of one player share it
     for (const s of watchers.get(tableId) ?? []) {
       const uid = s.data.userId;
-      if (!views.has(uid)) views.set(uid, buildView(table, uid));
+      if (!views.has(uid)) views.set(uid, viewFor(table, uid));
       s.emit('state', views.get(uid));
     }
     const seated = table.seatedUserIds();
@@ -462,7 +472,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       socket.data.tableId = tid;
       if (!watchers.has(tid)) watchers.set(tid, new Set());
       watchers.get(tid).add(socket);
-      socket.emit('state', buildView(table, id));
+      socket.emit('state', viewFor(table, id));
     });
     on('lobby:open', () => {
       unwatch();
@@ -470,10 +480,10 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       const modes = db.getEnabledModes().map((mid) => ({ id: mid, name: modeById(mid).name }));
       return { tables: registry.list(), modes };
     });
-    on('table:create', ({ name, modeId, boot }) => {
+    on('table:create', ({ game, name, modeId, boot }) => {
       // It would deal hands while every other table is paused for the restart.
       if (draining) throw new Error('Server restarting — try again in a minute');
-      return { tableId: registry.create({ name, modeId, boot, createdBy: id }) };
+      return { tableId: registry.create({ game, name, modeId, boot, createdBy: id }) };
     });
 
     on('sit', ({ seat, tableId }) => {
@@ -493,9 +503,9 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     });
     on('stand', () => seatedAt().stand(id));
     on('sitOut', ({ value }) => seatedAt().setSittingOut(id, value));
-    on('act', ({ type, seq, accept }) => seatedAt().act(id, { type, seq, accept }));
-    on('friendlyShow', ({ seat }) => seatedAt().friendlyShow(id, seat));
-    on('friendlyReply', ({ accept }) => seatedAt().friendlyReply(id, accept));
+    on('act', ({ type, seq, accept, amount }) => seatedAt().act(id, { type, seq, accept, amount }));
+    on('friendlyShow', ({ seat }) => teenPattiOnly(seatedAt()).friendlyShow(id, seat));
+    on('friendlyReply', ({ accept }) => teenPattiOnly(seatedAt()).friendlyReply(id, accept));
     on('leaderboard', ({ since } = {}) => {
       if (since == null) return { leaderboard: leaderboard() };
       const from = intIn(since, 0, Date.now() + 86_400_000, 'since');
@@ -508,7 +518,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       return { stats: { ...stats, chips: liveChips(u) } }; // a seated player's chips include the hand in play
     });
     on('sideBet', ({ seat, amount, tableId }) => {
-      const table = watched(tableId);
+      const table = teenPattiOnly(watched(tableId));
       // A seat anywhere, one they are leaving included: the bet is settled from the saved balance, which
       // doesn't hold their seat's chips.
       if (hasAnySeat(id)) throw new Error('Only people watching can place side-bets');
@@ -520,7 +530,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     });
     on('react', ({ emoji }) => {
       if (!REACTIONS.includes(emoji)) throw new Error('Unknown reaction');
-      const table = seatedAt();
+      const table = teenPattiOnly(seatedAt());
       const seat = table.seatOf(id);
       const now = Date.now();
       if (now - (lastReaction.get(id) ?? 0) < REACT_GAP_MS) return { skipped: true }; // too fast: dropped quietly
@@ -528,8 +538,8 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       io.to(`table:${table.id}`).emit('event', { type: 'reaction', seat, emoji });
     });
 
-    on('mode:propose', ({ modeId }) => seatedAt().proposeMode(id, modeId));
-    on('mode:vote', ({ yes }) => seatedAt().voteMode(id, !!yes));
+    on('mode:propose', ({ modeId }) => teenPattiOnly(seatedAt()).proposeMode(id, modeId));
+    on('mode:vote', ({ yes }) => teenPattiOnly(seatedAt()).voteMode(id, !!yes));
 
     on('admin:users', ({ tableId }) => {
       requireAdmin(socket);
@@ -537,6 +547,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       const settings = db.getSettings();
       const global = db.getEnabledModes();
       const own = registry.ownModes(table.id);
+      const poker = isPoker(table);
       return {
         users: db.listUsers().map((u) => {
           const at = registry.seatedTableOf(u.id)?.id ?? null;
@@ -548,9 +559,11 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
         settings,
         defaults: Object.fromEntries(DEFAULT_KEYS.map((k) => [k, settings[k]])),
         tables: registry.list(),
-        table: { id: table.id, settings: table.settings, paused: table.paused },
+        table: poker
+          ? { id: table.id, game: table.game, settings: table.settings, paused: table.paused }
+          : { id: table.id, settings: table.settings, paused: table.paused },
         paused: table.paused,
-        modes: MODES.map((m) => ({ id: m.id, name: m.name, global: global.includes(m.id), enabled: own.includes(m.id) })),
+        modes: poker ? [] : MODES.map((m) => ({ id: m.id, name: m.name, global: global.includes(m.id), enabled: own.includes(m.id) })),
       };
     });
     on('admin:resume', ({ tableId }) => {
@@ -588,11 +601,13 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     });
     on('admin:dealers', ({ tableId }) => {
       requireAdmin(socket);
-      return dealersPayload(adminTable(tableId));
+      return dealersPayload(teenPattiOnly(adminTable(tableId)));
     });
     on('admin:dealer', ({ op, id: did, name, dir, tableId }) => {
       requireAdmin(socket);
       const table = adminTable(tableId); // whose shift the reply shows, and where pickNext / changeNow act
+      // A poker table has no dealer desk: its shift ops are refused, the roster ops still work (no shift in the reply).
+      const reply = () => (isPoker(table) ? { dealers: db.listDealers(), shift: null } : dealersPayload(table));
       const dealerId = () => {
         const d = Number.isSafeInteger(did) && db.listDealers().find((x) => x.id === did);
         if (!d) throw new Error('No such dealer');
@@ -619,15 +634,15 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
           break;
         }
         case 'delete': dealerId(); images.removeDealer(did); db.deleteDealer(did); break;
-        case 'pickNext': dealerId(); table.desk.pickNext(did); return dealersPayload(table);
-        case 'changeNow': table.desk.changeNow({ handInPlay: table.handInPlay() }); return dealersPayload(table);
+        case 'pickNext': teenPattiOnly(table); dealerId(); table.desk.pickNext(did); return dealersPayload(table);
+        case 'changeNow': teenPattiOnly(table); table.desk.changeNow({ handInPlay: table.handInPlay() }); return dealersPayload(table);
         default: throw new Error('Unknown dealer action');
       }
       onDealersChanged();
-      return dealersPayload(table);
+      return reply();
     });
     on('dealer:tip', ({ amount }) => {
-      const table = seatedAt('Sit down to tip'); // the copy the tip button shows
+      const table = teenPattiOnly(seatedAt('Sit down to tip')); // the copy the tip button shows
       const { desk } = table;
       const idx = table.seatOf(id);
       if (table.inLiveHand(id)) throw new Error('Tip between hands, or after you pack');
@@ -672,7 +687,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     on('admin:tableSettings', (partial) => {
       requireAdmin(socket);
       const table = adminTable(partial.tableId);
-      registry.updateTableSettings(table.id, cleanSettings(partial, TABLE_SETTINGS));
+      registry.updateTableSettings(table.id, cleanSettings(partial, isPoker(table) ? POKER_TABLE_SETTINGS : TABLE_SETTINGS));
       return { settings: table.settings };
     });
     /** Global: what can be picked when creating a table; every table's modes in effect are its own list within it. */
@@ -684,7 +699,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     });
     on('admin:tableModes', ({ tableId, enabled }) => {
       requireAdmin(socket);
-      const table = adminTable(tableId);
+      const table = teenPattiOnly(adminTable(tableId));
       registry.setTableModes(table.id, modeList(enabled));
       return { enabled: registry.ownModes(table.id) };
     });

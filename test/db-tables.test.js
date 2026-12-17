@@ -100,3 +100,19 @@ test('a hand is saved against its table', () => {
   db.applyHandResult(res);
   assert.deepEqual(db.raw.prepare('SELECT table_id FROM hands ORDER BY id').all().map((r) => r.table_id), [t.id, 1]);
 });
+
+test('createTable writes the game', () => {
+  const db = openDb(':memory:');
+  const t = db.createTable({
+    name: 'Hold', createdBy: null, settings: { bigBlind: 10, turnSeconds: 30 }, modeId: 'holdem', enabledModes: [], game: 'poker',
+  });
+  assert.equal(t.game, 'poker');
+  assert.equal(t.modeId, 'holdem');
+  assert.deepEqual(t.enabledModes, []);
+  assert.deepEqual(t.settings, { bigBlind: 10, turnSeconds: 30 });
+  const raw = db.raw.prepare('SELECT game, mode, enabled_modes_json FROM tables WHERE id = ?').get(t.id);
+  assert.deepEqual({ ...raw }, { game: 'poker', mode: 'holdem', enabled_modes_json: '[]' });
+  const tp = db.createTable({ name: 'TP', createdBy: null, settings: SETTINGS, modeId: 'classic', enabledModes: ['classic'] });
+  assert.equal(tp.game, 'teenpatti');
+  assert.deepEqual(db.listTables().map((x) => x.game), ['teenpatti', 'poker', 'teenpatti']);
+});

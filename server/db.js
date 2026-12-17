@@ -278,9 +278,9 @@ export function openDb(path = 'data/teenpatti.db') {
       };
     },
     listTables: () => q('SELECT * FROM tables WHERE closed_at IS NULL ORDER BY id').all().map(toTable),
-    createTable({ name, createdBy, settings, modeId, enabledModes }) {
-      const r = q(`INSERT INTO tables (name, created_by, created_at, settings_json, mode, enabled_modes_json)
-        VALUES (?, ?, ?, ?, ?, ?)`).run(name, createdBy ?? null, now(), JSON.stringify(settings), modeId, JSON.stringify(enabledModes));
+    createTable({ game = 'teenpatti', name, createdBy, settings, modeId, enabledModes }) {
+      const r = q(`INSERT INTO tables (name, game, created_by, created_at, settings_json, mode, enabled_modes_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`).run(name, game, createdBy ?? null, now(), JSON.stringify(settings), modeId, JSON.stringify(enabledModes));
       return toTable(q('SELECT * FROM tables WHERE id = ?').get(Number(r.lastInsertRowid)));
     },
     /** Only the keys given change. */

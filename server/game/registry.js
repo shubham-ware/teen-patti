@@ -1,6 +1,7 @@
 // TableRegistry: every open table, its dealer desk and its row in the database. No sockets.
 import { EventEmitter } from 'node:events';
 import { Table, realClock, MAX_SEATS } from './table.js';
+import { PokerTable, POKER_SEATS } from './poker/table.js';
 import { DealerDesk } from './dealers.js';
 import { MODES, modeById } from './modes.js';
 import { MAIN_TABLE_ID } from '../db.js';
@@ -11,11 +12,17 @@ export const IDLE_CLOSE_MS = 600_000;
 export const NAME_MAX = 24;
 const IDLE_CHECK_MS = 60_000;
 const TABLE_KEYS = ['boot', 'chaalLimitX', 'potLimitX', 'turnSeconds'];
+const POKER_KEYS = ['bigBlind', 'turnSeconds'];
+const GAMES = ['teenpatti', 'poker'];
+export const NOT_AT_POKER = 'Not available at a poker table';
 const DEALER_KEYS = ['dealerShiftHands', 'dealerLevelTips'];
 
 const pick = (obj, keys) => Object.fromEntries(keys.filter((k) => obj[k] !== undefined).map((k) => [k, obj[k]]));
 /** Modes in effect: the table's own list ∩ the global one, in the usual order. */
 const inEffect = (own, global) => MODES.map((m) => m.id).filter((id) => own.includes(id) && global.includes(id));
+const isPoker = (table) => table.game === 'poker';
+/** The settings the admin sets per table, by game. */
+const keysOf = (table) => (isPoker(table) ? POKER_KEYS : TABLE_KEYS);
 
 export class TableRegistry extends EventEmitter {
   constructor({ db, clock = realClock, timing, random }) {
@@ -25,7 +32,7 @@ export class TableRegistry extends EventEmitter {
     this.timing = timing;
     this.random = random;
     this.handCounter = db.maxHandId(); // hand numbers are shared, so two tables never deal the same one
-    this.entries = new Map(); // id -> { table, desk, own (enabled modes as set), createdBy, idleSince, closing, closed }
+    this.entries = new Map(); // id -> { table, desk (null: poker), own (enabled modes; [] for poker), createdBy, idleSince, closing, closed }
     for (const row of db.listTables()) this._load(row);
     this.idleTimer = null;
     this._armIdleCheck();
@@ -46,18 +53,14 @@ export class TableRegistry extends EventEmitter {
   ids() { return [...this.entries.keys()]; }
 
   list() {
-    return [...this.entries.values()].map(({ table, createdBy }) => ({
-      id: table.id,
-      name: table.name,
-      game: 'teenpatti',
-      modeId: table.modeId,
-      modeName: modeById(table.modeId).name,
-      seated: table.seats.filter((s) => s && !s.leaving).length,
-      maxSeats: MAX_SEATS,
-      boot: table.settings.boot,
-      createdBy,
-      main: table.id === MAIN_TABLE_ID,
-    }));
+    return [...this.entries.values()].map(({ table, createdBy }) => {
+      const row = { id: table.id, name: table.name, seated: table.seats.filter((s) => s && !s.leaving).length, createdBy, main: table.id === MAIN_TABLE_ID };
+      if (isPoker(table)) {
+        const { bigBlind } = table.settings;
+        return { ...row, game: 'poker', modeId: 'holdem', modeName: "Hold'em", maxSeats: POKER_SEATS, smallBlind: Math.floor(bigBlind / 2), bigBlind };
+      }
+      return { ...row, game: 'teenpatti', modeId: table.modeId, modeName: modeById(table.modeId).name, maxSeats: MAX_SEATS, boot: table.settings.boot };
+    });
   }
 
   /** The table where the user has a seat they are not leaving. */
@@ -77,26 +80,37 @@ export class TableRegistry extends EventEmitter {
   /** The table whose live hand has a side-bet by the user. */
   sideBetTableOf(userId) {
     for (const { table } of this.entries.values()) {
-      if (table.phase === 'playing' && table.hand?.sideBets[userId]) return table;
+      if (!isPoker(table) && table.phase === 'playing' && table.hand?.sideBets[userId]) return table;
     }
     return null;
   }
 
   // ---------- create / close ----------
 
-  create({ name, modeId = 'classic', boot = 10, createdBy }) {
+  /** `boot` is the big blind for poker; poker has no modes, so `modeId` is ignored there. */
+  create({ game = 'teenpatti', name, modeId = 'classic', boot = 10, createdBy }) {
+    if (!GAMES.includes(game)) throw new Error('Unknown game');
+    const poker = game === 'poker';
     const n = typeof name === 'string' ? name.trim() : '';
     if (n.length < 1 || n.length > NAME_MAX) throw new Error(`Table name must be 1–${NAME_MAX} characters`);
-    if (!BOOTS.includes(boot)) throw new Error('Pick a boot of 10, 50, 100, 500 or 1000');
+    if (!BOOTS.includes(boot)) throw new Error(`Pick a ${poker ? 'big blind' : 'boot'} of 10, 50, 100, 500 or 1000`);
     const global = this.db.getEnabledModes();
-    if (!global.includes(modeId)) throw new Error('That mode is not available');
+    if (!poker && !global.includes(modeId)) throw new Error('That mode is not available');
     if (createdBy != null) {
       const mine = [...this.entries.values()].find((e) => e.createdBy === createdBy);
       if (mine) throw new Error(`You already have a table open: ${mine.table.name}`);
     }
     if (this.entries.size >= MAX_TABLES) throw new Error('There are too many tables open — join one of them');
     const defaults = this.db.getSettings();
-    const row = this.db.createTable({
+    const row = this.db.createTable(poker ? {
+      game,
+      name: n,
+      createdBy: createdBy ?? null,
+      settings: { bigBlind: boot, turnSeconds: defaults.turnSeconds },
+      modeId: 'holdem',
+      enabledModes: [],
+    } : {
+      game,
       name: n,
       createdBy: createdBy ?? null,
       settings: { ...pick(defaults, TABLE_KEYS), boot },
@@ -125,29 +139,31 @@ export class TableRegistry extends EventEmitter {
   setGlobalModes(ids) {
     this.db.setEnabledModes(ids);
     const global = this.db.getEnabledModes();
-    for (const { table, own } of this.entries.values()) table.setEnabledModes(inEffect(own, global));
+    for (const { table, own } of this.entries.values()) if (!isPoker(table)) table.setEnabledModes(inEffect(own, global));
   }
 
   setTableModes(id, ids) {
     const e = this._entry(id);
+    if (isPoker(e.table)) throw new Error(NOT_AT_POKER);
     e.own = inEffect(['classic', ...ids], MODES.map((m) => m.id));
     this.db.updateTable(id, { enabledModes: e.own });
     e.table.setEnabledModes(inEffect(e.own, this.db.getEnabledModes()));
   }
 
   setRoster(roster) {
-    for (const { table, desk } of this.entries.values()) desk.setRoster(roster, { handInPlay: table.handInPlay() });
+    for (const { table, desk } of this.entries.values()) desk?.setRoster(roster, { handInPlay: table.handInPlay() });
   }
 
   updateDealerSettings(partial) {
     const s = pick(partial, DEALER_KEYS);
-    for (const { table } of this.entries.values()) table.updateSettings(s);
+    for (const { table } of this.entries.values()) if (!isPoker(table)) table.updateSettings(s);
   }
 
   updateTableSettings(id, partial) {
     const { table } = this._entry(id);
-    table.updateSettings(pick(partial, TABLE_KEYS));
-    this.db.updateTable(id, { settings: pick(table.settings, TABLE_KEYS) });
+    const keys = keysOf(table);
+    table.updateSettings(pick(partial, keys));
+    this.db.updateTable(id, { settings: pick(table.settings, keys) });
   }
 
   destroy() {
@@ -155,7 +171,7 @@ export class TableRegistry extends EventEmitter {
     this.idleTimer = null;
     for (const { table, desk } of this.entries.values()) {
       table.destroy();
-      desk.removeAllListeners();
+      desk?.removeAllListeners();
     }
     this.entries.clear();
     this.removeAllListeners();
@@ -170,6 +186,7 @@ export class TableRegistry extends EventEmitter {
   }
 
   _load(row) {
+    if (row.game === 'poker') return this._loadPoker(row);
     const { id } = row;
     const global = this.db.getSettings();
     const settings = { ...pick(global, TABLE_KEYS), ...pick(row.settings, TABLE_KEYS), ...pick(global, DEALER_KEYS) };
@@ -186,14 +203,38 @@ export class TableRegistry extends EventEmitter {
       modeId: row.modeId,
       enabledModes: inEffect(row.enabledModes, this.db.getEnabledModes()),
     });
-    table.id = id;
-    table.name = row.name;
-    // idleSince: when the table was last left with nobody playing at it (null: in use). See _trackIdle.
-    const e = { table, desk, own: row.enabledModes, createdBy: row.createdBy, idleSince: this.clock.now(), closing: false, closed: false };
-    this.entries.set(id, e);
-
+    const e = this._add(row, table, desk, row.enabledModes);
     desk.on('state', () => this._save(id, { dealerShift: desk.snapshot() }, 'the dealer shift'));
     table.on('modeId', (modeId) => this._save(id, { modeId }, 'the table mode'));
+    this._wire(e);
+  }
+
+  /** A poker table: no dealer desk and no modes; settings from its row, else the defaults. */
+  _loadPoker(row) {
+    const settings = { bigBlind: 10, turnSeconds: this.db.getSettings().turnSeconds, ...pick(row.settings, POKER_KEYS) };
+    const table = new PokerTable({
+      settings,
+      clock: this.clock,
+      timing: this.timing,
+      handNumber: this.handCounter,
+      nextHandNumber: () => ++this.handCounter,
+    });
+    this._wire(this._add(row, table, null, []));
+  }
+
+  _add(row, table, desk, own) {
+    table.id = row.id;
+    table.name = row.name;
+    // idleSince: when the table was last left with nobody playing at it (null: in use). See _trackIdle.
+    const e = { table, desk, own, createdBy: row.createdBy, idleSince: this.clock.now(), closing: false, closed: false };
+    this.entries.set(row.id, e);
+    return e;
+  }
+
+  /** Re-emit the table's events with its id; track idleness and a requested close. */
+  _wire(e) {
+    const { table } = e;
+    const { id } = table;
     table.on('event', (ev) => this.emit('table:event', id, ev));
     table.on('handEnd', (r) => this.emit('table:handEnd', id, r));
     table.on('change', () => {
@@ -235,7 +276,7 @@ export class TableRegistry extends EventEmitter {
     for (const userId of e.table.seatedUserIds()) e.table.stand(userId); // each gets their session summary
     this.entries.delete(id);
     e.table.destroy();
-    e.desk.removeAllListeners();
+    e.desk?.removeAllListeners();
     try {
       this.db.closeTable(id);
     } catch (err) {

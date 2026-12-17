@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { openDb } from '../server/db.js';
 import { TableRegistry, BOOTS, MAX_TABLES, IDLE_CLOSE_MS, NAME_MAX } from '../server/game/registry.js';
 import { COUNTDOWN_MS, RESULT_MS } from '../server/game/table.js';
+import { PokerTable } from '../server/game/poker/table.js';
 import { fakeClock } from './helpers.js';
 
 let db;
@@ -358,4 +359,74 @@ test('restart: created tables come back with settings, mode and dealer shift', (
   assert.throws(() => r.create({ name: 'Again', createdBy: owner }), /You already have a table open: Friday/);
   r.destroy();
   again.close();
+});
+
+test('a saved poker table is reloaded as a poker table', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'tp-registry-')), 't.db');
+  const fdb = openDb(path);
+  const owner = fdb.createUser('a', 'h', 's', 10000, false).id;
+  fdb.setSettings({ turnSeconds: 25 });
+  let r = new TableRegistry({ db: fdb, clock });
+  const id = r.create({ game: 'poker', name: 'Hold', modeId: 'joker', boot: 100, createdBy: owner });
+  const bare = r.create({ game: 'poker', name: 'Bare', boot: 50, createdBy: null });
+  assert.deepEqual(r.get(id).settings, { bigBlind: 100, turnSeconds: 25 });
+  r.updateTableSettings(id, { turnSeconds: 45, bigBlind: 500, boot: 10, chaalLimitX: 2 });
+  r.destroy();
+  fdb.raw.prepare("UPDATE tables SET settings_json = '{}' WHERE id = ?").run(bare);
+  fdb.close();
+
+  const again = openDb(path);
+  const row = again.listTables().find((t) => t.id === id);
+  assert.deepEqual([row.game, row.modeId, row.enabledModes, row.settings], ['poker', 'holdem', [], { bigBlind: 500, turnSeconds: 45 }]);
+  r = new TableRegistry({ db: again, clock });
+  const back = r.get(id);
+  assert.ok(back instanceof PokerTable);
+  assert.equal(back.game, 'poker');
+  assert.equal(back.name, 'Hold');
+  assert.deepEqual(back.settings, { bigBlind: 500, turnSeconds: 45 });
+  assert.deepEqual(r.get(bare).settings, { bigBlind: 10, turnSeconds: 25 }, 'missing keys fall back');
+  assert.equal(r.get(1).game, 'teenpatti');
+  assert.deepEqual(r.list().find((x) => x.id === id), {
+    id, name: 'Hold', game: 'poker', modeId: 'holdem', modeName: "Hold'em", seated: 0, maxSeats: 9,
+    smallBlind: 250, bigBlind: 500, createdBy: owner, main: false,
+  });
+  assert.throws(() => r.create({ name: 'Again', createdBy: owner }), /You already have a table open: Hold/);
+  r.destroy();
+  again.close();
+});
+
+test('unknown game is refused', () => {
+  assert.throws(() => reg.create({ game: 'chess', name: 'A', createdBy: u1 }), /^Error: Unknown game$/);
+  assert.throws(() => reg.create({ game: undefined, name: 'A', boot: 20, createdBy: u1 }), /boot/); // undefined: Teen Patti
+  assert.throws(() => reg.create({ game: 'poker', name: 'A', boot: 20, createdBy: u1 }), /Pick a big blind of 10, 50, 100, 500 or 1000/);
+  assert.deepEqual(reg.ids(), [1]);
+});
+
+test('poker tables: no dealer desk or modes; Teen Patti-only changes skip or refuse them; both games count to the cap', () => {
+  db.setEnabledModes(['classic']); // poker ignores the mode lists
+  const id = reg.create({ game: 'poker', name: 'Hold', modeId: 'joker', boot: 10, createdBy: u1 });
+  const p = reg.get(id);
+  assert.deepEqual(reg.ownModes(id), []);
+  assert.equal(reg.entries.get(id).desk, null);
+  const did = db.createDealer('Asha');
+  db.setDealerImage(did, 0, 'png');
+  reg.setRoster(db.listDealers());
+  reg.setGlobalModes(['classic', 'muflis']);
+  reg.updateDealerSettings({ dealerShiftHands: 3 });
+  assert.deepEqual(p.settings, { bigBlind: 10, turnSeconds: 30 });
+  assert.throws(() => reg.setTableModes(id, ['muflis']), /^Error: Not available at a poker table$/);
+  // A hand in play at the poker table, and a side-bet at a Teen Patti one: the lookup skips poker.
+  sit(p, u1);
+  sit(p, u2);
+  clock.advance(COUNTDOWN_MS);
+  assert.equal(p.phase, 'playing');
+  assert.equal(reg.sideBetTableOf(u3), null);
+  // Close and destroy cope with no desk.
+  reg.requestClose(id);
+  p.act(turnUser(p), { type: 'fold', seq: p.hand.seq });
+  clock.advance(RESULT_MS);
+  assert.equal(reg.get(id), null);
+  for (let i = 0; i < 9; i++) reg.create({ game: 'poker', name: `P${i}`, createdBy: null });
+  for (let i = 0; i < 10; i++) reg.create({ name: `T${i}`, createdBy: null });
+  assert.throws(() => reg.create({ game: 'poker', name: 'One more', createdBy: null }), /too many tables/);
 });
