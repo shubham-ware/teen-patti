@@ -497,9 +497,14 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       if (betAt && betAt !== table) throw new Error(`You have a side-bet at ${betAt.name} — sit down once it ends`);
       // One seat at a time: sitting here moves them, chips and all. A live hand elsewhere is never packed for them.
       if (from?.inLiveHand(id)) throw new Error(`Finish or ${isPoker(from) ? 'fold' : 'pack'} your hand at ${from.name} first`);
-      // Still in a hand at a seat they are leaving (all-in, or the board running out): its result isn't in their
-      // chips yet, so a new seat would start short of it.
-      const playing = allTables().find((t) => t.inLiveHand(id));
+      // A poker hand they played at a seat they are leaving is still on — all-in, the board running out, or folded
+      // with chips nobody matched yet (they come back at the end): its result isn't in their chips yet, so a new
+      // seat would start short of it. A Teen Patti leaver is packed and gets nothing back, so they may move on.
+      const stillOwed = (t) => {
+        const idx = t.seatOf(id);
+        return isPoker(t) && t.phase === 'playing' && idx !== null && t.hand.players[idx]?.userId === id;
+      };
+      const playing = allTables().find((t) => t.inLiveHand(id) || stillOwed(t));
       if (playing) throw new Error(`Your hand at ${playing.name} is still being played — sit down once it ends`);
       const u = db.getUser(id);
       table.sit(id, u.username, liveChips(u), seat ?? undefined); // throws before changing anything
