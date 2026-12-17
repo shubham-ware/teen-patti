@@ -71,7 +71,8 @@ engine and its own screen.
 - **A betting round ends** when every player still in who isn't all-in has acted since the last full raise and
   matched the highest bet. If at most one player can still act and nobody owes chips, the remaining board is dealt
   with a short pause between streets (our call: 1 second each) and the hand goes to showdown.
-- **Everyone else folds:** the last player takes every pot without showing.
+- **Everyone else folds:** the last player takes the pot without showing — at most what each other player matched;
+  chips nobody matched go back to whoever put them in (also when a bettor is folded by leaving or a kick).
 - **Showdown:** best five of seven cards. Pots are built from what each player put in: a main pot and a side
   pot at each all-in level; folded players' chips are in the pots but they can't win them. Each pot goes to the
   best hand among the players eligible for it; a tie splits it, odd chips to the first tied winner clockwise from
@@ -80,7 +81,9 @@ engine and its own screen.
   "Three of a kind", "Two pair", "Pair", "High card". A-2-3-4-5 is a straight (five-high).
 - **Turn timer:** the table's turn seconds (default 30). On timeout: check if free, else fold. Two misses in a row
   sit the player out after the hand, as at Teen Patti.
-- **Leaving mid-hand / admin kick:** the player is folded now (their turn or not); the seat frees after the hand.
+- **Leaving mid-hand / admin kick:** the player is folded now (their turn or not), unless they have no decision left
+  (all-in, or the board is being dealt out): then they stay in, can still win, and are paid. The seat frees after the hand.
+  While that hand is still being played they can't sit at another table.
 - **Result:** shown for the same 6 seconds as Teen Patti, then the next countdown.
 - **Winning cards** (asked by the user): at showdown the five cards that made each winning hand are highlighted
   (the board cards and the winner's hole cards in it); the rest are dimmed. A fold win highlights nothing.
