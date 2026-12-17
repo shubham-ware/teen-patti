@@ -1,3 +1,4 @@
+import { tablePath } from './route.js';
 import { filterTables, lobbyFilters } from './lobby-list.js';
 
 const $ = (id) => document.getElementById(id);
@@ -53,11 +54,11 @@ export function createLobby({ send, onOpenTable, getMe }) {
       + '<span class="lr-seats"></span><span class="lr-boot"></span><span class="lr-go" aria-hidden="true">›</span>';
     b.querySelector('.lr-mark').textContent = mine ? '●' : '';
     b.querySelector('.lr-name').textContent = r.name;
-    b.querySelector('.lr-game').textContent = `Teen Patti · ${r.modeName}`;
+    b.querySelector('.lr-game').textContent = r.game === 'poker' ? `Poker · ${r.modeName}` : `Teen Patti · ${r.modeName}`;
     b.querySelector('.lr-seats').textContent = `${r.seated}/${r.maxSeats}`;
-    b.querySelector('.lr-boot').textContent = `boot ${r.boot}`;
+    b.querySelector('.lr-boot').textContent = r.game === 'poker' ? `blinds ${r.smallBlind}/${r.bigBlind}` : `boot ${r.boot}`;
     if (mine) b.title = "You're seated here";
-    b.addEventListener('click', () => onOpenTable(r.id));
+    b.addEventListener('click', () => onOpenTable(tablePath(r.id, r.game)));
     li.appendChild(b);
     return li;
   }
@@ -102,9 +103,18 @@ export function createLobby({ send, onOpenTable, getMe }) {
     sel.value = modes.some((m) => m.id === 'classic') ? 'classic' : (modes[0]?.id ?? '');
     $('create-boot').value = '10';
     $('create-name').value = '';
+    $('create-game').value = 'teenpatti';
+    paintCreateGame();
     modal.hidden = false;
     if (matchMedia('(hover: hover)').matches) $('create-name').focus();
   }
+  /** Poker has no starting mode, and its boot is the big blind. */
+  function paintCreateGame() {
+    const poker = $('create-game').value === 'poker';
+    $('create-mode-label').hidden = poker;
+    $('create-boot-label').firstChild.textContent = poker ? 'Big blind' : 'Boot';
+  }
+  $('create-game').addEventListener('change', paintCreateGame);
   const closeCreate = () => { modal.hidden = true; };
   $('lobby-create').addEventListener('click', openCreate);
   $('create-close').addEventListener('click', closeCreate);
@@ -115,11 +125,12 @@ export function createLobby({ send, onOpenTable, getMe }) {
     const submit = $('create-submit');
     submit.disabled = true;
     // send() shows the server's refusal (name length, one table each, too many tables) as a toast.
-    const r = await send('table:create', { name: $('create-name').value, modeId: $('create-mode').value, boot: Number($('create-boot').value) });
+    const game = $('create-game').value;
+    const r = await send('table:create', { game, name: $('create-name').value, modeId: $('create-mode').value, boot: Number($('create-boot').value) });
     submit.disabled = false;
     if (!r.ok) return;
     closeCreate();
-    onOpenTable(r.tableId);
+    onOpenTable(tablePath(r.tableId, game));
   });
 
   return { show, hide, update };

@@ -200,10 +200,15 @@
       <label>Name
         <input id="create-name" maxlength="24" spellcheck="false" placeholder="Friday Night">
       </label>
-      <label>Starting mode
+      <label>Game
+        <select id="create-game">
+          <option value="teenpatti">Teen Patti</option><option value="poker">Poker</option>
+        </select>
+      </label>
+      <label id="create-mode-label">Starting mode
         <select id="create-mode"></select>
       </label>
-      <label>Boot
+      <label id="create-boot-label">Boot
         <select id="create-boot">
           <option>10</option><option>50</option><option>100</option><option>500</option><option>1000</option>
         </select>
@@ -253,8 +258,8 @@
       </div>
       <h3>Players</h3>
       <div class="admin-users" id="admin-users"></div>
-      <h3>Dealers</h3>
-      <div class="admin-dealers" id="admin-dealers">
+      <h3 class="tp-only">Dealers</h3>
+      <div class="admin-dealers tp-only" id="admin-dealers">
         <p class="dealer-shift-line" id="dealer-shift-line"></p>
         <div class="dealer-pick">
           <select id="dealer-pick" aria-label="Next dealer"></select>
@@ -267,13 +272,14 @@
           <button class="btn btn-gold" type="submit">Add dealer</button>
         </form>
       </div>
-      <h3>Modes at this table <small>(apply from the next hand)</small></h3>
-      <div class="admin-modes" id="admin-table-modes"></div>
+      <h3 class="tp-only">Modes at this table <small>(apply from the next hand)</small></h3>
+      <div class="admin-modes tp-only" id="admin-table-modes"></div>
       <h3>Table settings <small>(apply from the next hand)</small></h3>
       <form class="admin-settings" id="admin-table-settings">
-        <label>Boot<input name="boot" type="number" min="1"></label>
-        <label>Chaal limit (× boot)<input name="chaalLimitX" type="number" min="2"></label>
-        <label>Pot limit (× boot)<input name="potLimitX" type="number" min="4"></label>
+        <label class="tp-only">Boot<input name="boot" type="number" min="1"></label>
+        <label class="poker-only" hidden>Big blind<input name="bigBlind" type="number" min="2" disabled></label>
+        <label class="tp-only">Chaal limit (× boot)<input name="chaalLimitX" type="number" min="2"></label>
+        <label class="tp-only">Pot limit (× boot)<input name="potLimitX" type="number" min="4"></label>
         <label>Turn timer (sec)<input name="turnSeconds" type="number" min="10" max="120"></label>
         <button class="btn btn-gold" type="submit">Save table settings</button>
       </form>

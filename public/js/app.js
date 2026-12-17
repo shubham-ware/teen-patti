@@ -7,7 +7,7 @@ import { nextModeId } from './mode-text.js';
 import { createStats } from './stats.js';
 import { toast, speed } from './fx.js';
 import { createDealerImages } from './dealer-img.js';
-import { parseRoute } from './route.js';
+import { parseRoute, tablePath } from './route.js';
 import { createLobby } from './lobby.js';
 import { sfx, unlock, isMuted, setMuted } from './sound.js';
 
@@ -43,7 +43,7 @@ const onScreen = () => route.view === 'table' && route.tableId === tableOnScreen
 const table = createTableView({ send, getMe: () => me, images, showLevels, onScreen });
 const admin = createAdmin({ send, getMe: () => me, images, getToken: () => store.get('tp-token') });
 const stats = createStats({ send });
-const lobby = createLobby({ send, getMe: () => me, onOpenTable: (id) => go(`/t/${id}`) });
+const lobby = createLobby({ send, getMe: () => me, onOpenTable: (path) => go(path) });
 
 // ---------- routes: / the lobby, /t/<id> a table, /admin the lobby with the admin panel ----------
 let route = parseRoute(location.pathname);
@@ -199,6 +199,11 @@ function connect(token) {
   });
   socket.on('state', (v) => {
     if (route.view !== 'table' || v.tableId !== route.tableId) return; // left that table since
+    const game = v.game ?? 'teenpatti';
+    if (game !== route.game) { // opened by the wrong path: show the right one
+      history.replaceState(null, '', tablePath(v.tableId, game));
+      route = parseRoute(location.pathname);
+    }
     showTableScreen(v.tableId);
     view = v;
     viewAt = performance.now();

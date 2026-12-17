@@ -53,6 +53,14 @@ export function createAdmin({ send, getMe, images, getToken }) {
     btn.textContent = 'Close table';
   }
 
+  /** A poker table has no dealers, modes, boot, chaal or pot limit: hide those and show the big blind. */
+  function paintGame(poker) {
+    for (const el of modal.querySelectorAll('.tp-only')) el.hidden = poker;
+    for (const el of modal.querySelectorAll('.poker-only')) el.hidden = !poker;
+    for (const el of tableForm.querySelectorAll('.tp-only input')) el.disabled = poker; // disabled fields aren't sent
+    for (const el of tableForm.querySelectorAll('.poker-only input')) el.disabled = !poker;
+  }
+
   async function refresh(retry = true) {
     const asked = tableId;
     const r = await send('admin:users', { tableId: asked });
@@ -65,8 +73,9 @@ export function createAdmin({ send, getMe, images, getToken }) {
     renderPicker(r.tables);
     $('admin-paused').hidden = r.paused !== 'saveFailed';
     renderUsers(r.users);
+    paintGame(r.table.game === 'poker');
     renderModes(r.modes ?? []);
-    if (!$('dealer-list').contains(document.activeElement) && !$('dealer-list').querySelector('.dealer-confirm')) refreshDealers(); // don't wipe an edit or a pending delete
+    if (r.table.game !== 'poker' && !$('dealer-list').contains(document.activeElement) && !$('dealer-list').querySelector('.dealer-confirm')) refreshDealers(); // don't wipe an edit or a pending delete
     fillForm(tableForm, r.table.settings);
     fillForm(form, { ...r.settings, ...r.defaults });
   }
