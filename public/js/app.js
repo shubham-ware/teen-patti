@@ -1,6 +1,7 @@
 /* global io */
 import { cardEl, fmt } from './cards.js';
 import { createTableView } from './table-view.js';
+import { createPokerView } from './poker-view.js';
 import { createAdmin } from './admin.js';
 import { logLine } from './log-line.js';
 import { nextModeId } from './mode-text.js';
@@ -41,6 +42,7 @@ const showLevels = () => store.get('tp-dealer-levels') === '1';
 // A seat or side-bet tap counts only once the screen shows the table the page is on (see openRoute).
 const onScreen = () => route.view === 'table' && route.tableId === tableOnScreen;
 const table = createTableView({ send, getMe: () => me, images, showLevels, onScreen });
+const poker = createPokerView({ send, getMe: () => me, onScreen });
 const admin = createAdmin({ send, getMe: () => me, images, getToken: () => store.get('tp-token') });
 const stats = createStats({ send });
 const lobby = createLobby({ send, getMe: () => me, onOpenTable: (path) => go(path) });
@@ -49,6 +51,7 @@ const lobby = createLobby({ send, getMe: () => me, onOpenTable: (path) => go(pat
 let route = parseRoute(location.pathname);
 let routeSeq = 0; // only the latest route's reply counts
 let tableOnScreen = null; // the table whose state is showing, null on the lobby
+let screen = table; // the screen showing it: the Teen Patti one or the poker one
 let logTableId = null; // the table the hand log is about
 
 function go(path) {
@@ -81,6 +84,7 @@ function showLobbyScreen() {
   tableOnScreen = null;
   view = null;
   $('room').hidden = true;
+  $('poker-room').hidden = true;
   $('btn-tables').hidden = true;
   $('table-name').textContent = '';
   $('hand-no').textContent = '';
@@ -89,7 +93,7 @@ function showLobbyScreen() {
   updateMenu();
 }
 
-function showTableScreen(tableId) {
+function showTableScreen(tableId, game) {
   if (tableOnScreen === tableId) return;
   if (logTableId !== tableId) { // the hand log was another table's
     log.length = 0;
@@ -98,9 +102,12 @@ function showTableScreen(tableId) {
   }
   tableOnScreen = tableId;
   lobby.hide();
-  $('room').hidden = false;
+  screen = game === 'poker' ? poker : table;
+  if (game === 'poker') for (const id of ['sideshow-modal', 'tip-sheet', 'mode-modal']) $(id).hidden = true; // Teen Patti overlays
+  $('room').hidden = game === 'poker';
+  $('poker-room').hidden = game !== 'poker';
   $('btn-tables').hidden = false;
-  table.layout();
+  screen.layout();
 }
 
 // ---------- away banner: your turn, or a side-show request, at a table you aren't looking at ----------
@@ -204,17 +211,17 @@ function connect(token) {
       history.replaceState(null, '', tablePath(v.tableId, game));
       route = parseRoute(location.pathname);
     }
-    showTableScreen(v.tableId);
+    showTableScreen(v.tableId, game);
     view = v;
     viewAt = performance.now();
-    table.render(v);
+    screen.render(v);
     updateMenu();
   });
   socket.on('event', (e) => {
     if (e.type === 'sideBetResult') sideBetToast(e);
     // Sent to you alone (it names its table): a side-bet result from a table you have left shows as the toast only.
     if (e.tableId != null && e.tableId !== tableOnScreen) return;
-    table.onEvent(e);
+    screen.onEvent(e);
     addLog(e);
   });
   socket.on('lobby', (rows) => lobby.update(rows));
@@ -359,10 +366,11 @@ function addLog(e) {
 function updateMenu() {
   const seat = view?.me.seat;
   const s = seat != null ? view.seats[seat] : null;
-  $('react-menu').hidden = !s; // reactions float over your own seat
-  if (!s) $('react-pop').hidden = true;
+  const tp = view?.game !== 'poker'; // tips, reactions and modes are Teen Patti only
+  $('react-menu').hidden = !s || !tp; // reactions float over your own seat
+  if (!s || !tp) $('react-pop').hidden = true;
   $('m-stand').hidden = !s;
-  $('m-tip').hidden = !view;
+  $('m-tip').hidden = !view || !tp;
   $('m-sitout').hidden = !s;
   paintModeItem();
   if (s) $('m-sitout').textContent = s.sittingOut ? "I'm back — deal me in" : 'Sit out next hands';
@@ -373,7 +381,7 @@ let viewAt = 0;
 function paintModeItem() {
   const b = $('m-mode');
   const req = view?.me.modeRequest;
-  b.hidden = view?.me.seat == null || !req;
+  b.hidden = view?.me.seat == null || !req || view.game === 'poker';
   if (b.hidden) return;
   b.disabled = !req.allowed;
   const secs = req.cooldownEndsIn > 0 ? Math.ceil((req.cooldownEndsIn - (performance.now() - viewAt)) / 1000) : 0;
@@ -411,7 +419,7 @@ paintLevels();
 $('m-levels').addEventListener('click', () => {
   store.set('tp-dealer-levels', showLevels() ? '0' : '1');
   paintLevels();
-  if (view) table.render(view);
+  if (view && view.game !== 'poker') table.render(view);
 });
 
 const drawer = $('drawer');

@@ -1,0 +1,81 @@
+/* ================= poker table: what differs from the Teen Patti screen (table.css) ================= */
+.poker-room .tag { text-transform: uppercase; }
+.tag.allin { background: #b45309; color: #fff7e6; }
+
+/* small / big blind marker beside the D button */
+.pk-blind {
+  position: absolute; left: -8px; bottom: -2px; min-width: 26px; height: 22px; padding: 0 4px; border-radius: 999px;
+  display: grid; place-items: center; font-size: .66rem; font-weight: 900; letter-spacing: .04em;
+  background: #1e3a8a; color: #dbeafe; border: 1px solid #93c5fd; box-shadow: 0 2px 4px rgba(0,0,0,.6);
+}
+.pk-blind[hidden] { display: none; }
+
+/* community cards: five slots, empty ones a dashed outline */
+.pk-board { display: flex; gap: 5px; justify-content: center; }
+.pk-board .card { --w: 42px; }
+.pk-board .card.empty { border-radius: calc(var(--w) * .1); outline: 1.5px dashed rgba(255, 236, 170, .28); outline-offset: -1.5px; }
+.pk-board .card.empty .card-inner { visibility: hidden; }
+.pk-center { gap: 6px; top: 48%; transform: translate(-50%, -50%) scale(var(--cs, 1)); }
+.pk-pots { color: var(--gold-3); font-weight: 700; }
+
+/* two hole cards, not three */
+.poker-room .spot-cards .card:nth-child(1) { transform: rotate(-6deg); }
+.poker-room .spot-cards .card:nth-child(2) { transform: rotate(6deg); }
+.poker-room .spot-cards.reveal .card { transform: none; }
+.poker-room .my-cards .card:nth-child(1) { transform: rotate(-6deg) translateY(4px); }
+.poker-room .my-cards .card:nth-child(2) { transform: rotate(6deg) translateY(4px); }
+.poker-room .spot-bet.won { color: #2b1606; background: var(--gold-3); }
+
+.poker-room .sit-btn { font-size: .72rem; letter-spacing: .04em; line-height: 1.1; padding: 0 4px; }
+
+/* action bar: presets + amount on one line, then Fold / Check or Call / Raise */
+.pk-raise { display: flex; flex-basis: 100%; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; order: 3; } /* under the buttons */
+.pk-raise > * { order: 0; }
+.pk-amount {
+  width: 7.5em; min-height: 36px; padding: 4px 10px; border-radius: 10px; font: inherit; font-weight: 700;
+  font-variant-numeric: tabular-nums; color: var(--ink); background: rgba(0,0,0,.45); border: 1px solid rgba(232,194,106,.4);
+}
+.pk-amount:focus { outline: none; border-color: var(--gold); box-shadow: 0 0 0 3px rgba(232,194,106,.2); }
+
+@media (max-width: 900px) {
+  .pk-board .card { --w: 36px; }
+}
+/* phone held sideways: a fixed compact middle, and your cards beside a two-row action bar */
+@media (max-height: 560px) and (orientation: landscape) {
+  .pk-board .card { --w: 22px; }
+  .pk-center { gap: 2px; top: 53%; transform: translate(-50%, -50%); }
+  /* no room for face-down cards around so small a table: the tags say who is in; face-up cards still show */
+  .poker-room .spot-cards:not(.reveal) { display: none; }
+  .poker-room .spot.revealed .spot-hand, .poker-room .spot.revealed .spot-bet, .poker-room .spot-bet.won { display: none; } /* the status line names the winner */
+  /* face-up cards: small, rank and suit only, so they stay between the seat and the board */
+  .poker-room .spot-cards.reveal .card.md { --w: 32px; }
+  .poker-room .spot-cards.reveal .corner.br, .poker-room .spot-cards.reveal .pip { display: none; }
+  .poker-room .spot-cards.reveal .corner.tl { left: 50%; top: 50%; transform: translate(-50%, -50%); }
+  .poker-room .spot-cards.reveal .corner b { font-size: 18px; }
+  .poker-room .spot-cards.reveal .corner i { font-size: 15px; }
+  #pk-blinds { display: none; }
+  .poker-room .pot-amt { padding: 1px 10px; }
+  .poker-room .pot-amt small { font-size: .6rem; }
+  .poker-room .pot-amt b { font-size: 1.1rem; }
+  .poker-room .stake, .poker-room .status { font-size: .8rem; }
+  .poker-room .bottom { flex-wrap: nowrap; gap: 10px; }
+  .poker-room .my-hand-name { display: block; font-size: .9rem; min-width: 0; }
+  .poker-room .action-bar { flex: 0 1 auto; max-width: 440px; gap: 5px; min-height: 0; }
+  .poker-room .act { padding: .35em .8em; font-size: .9rem; }
+  .pk-raise { gap: 5px; }
+  .pk-raise .pill { min-height: 28px; padding: 2px 9px; font-size: .8rem; }
+  .pk-amount { min-height: 28px; width: 5.5em; padding: 2px 8px; }
+}
+@media (orientation: portrait) and (max-width: 820px) {
+  .pk-board { gap: 3px; }
+  .pk-board .card { --w: var(--bw, 26px); }
+  .pk-center { gap: 4px; top: var(--ctop); transform: translateX(-50%); }
+  .pk-blind { left: -6px; top: -7px; bottom: auto; min-width: 18px; height: 15px; font-size: .5rem; padding: 0 3px; }
+  .poker-room .spot-cards .card:nth-child(1), .poker-room .spot-cards .card:nth-child(2) { transform: none; }
+  .poker-room .seat.shown .tag { right: 4px; bottom: 6px; } /* clear of the two face-up cards */
+  .poker-room .act-pri { grid-template-columns: .9fr 1fr 1.3fr; } /* "Raise to N" is the longest label */
+  .poker-room .act-pri.two { grid-template-columns: 1fr 1fr; }
+  .pk-raise { display: grid; grid-template-columns: repeat(4, 1fr) 1.4fr; gap: 6px; order: 0; } /* above the buttons */
+  .pk-raise .pill { padding: 4px 4px; font-size: .82rem; }
+  .pk-amount { width: 100%; min-width: 0; box-sizing: border-box; padding: 4px 6px; }
+}

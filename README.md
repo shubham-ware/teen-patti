@@ -56,6 +56,19 @@ The health check is `/healthz`.
 - **One seat at a time:** you sit at one table only. To sit at another table you move there with your chips; finish your hand or pack first.
 - **Away alerts:** when you are on the lobby or looking at another table, a banner tells you when it is your turn at your table or someone there asks you for a side-show, with a button to jump back. It doesn't show on that table's own screen.
 
+### Poker tables
+
+Pick **Poker** in the create form for a No-Limit Texas Hold'em table: the big blind is one of 10, 50, 100, 500 or 1000 and the small blind is half of it. A poker table's link is `/poker/<id>`; the lobby's **Poker** filter shows only poker tables.
+
+- **9 seats.** You are dealt in when seated, not sitting out and holding at least the big blind; a hand starts after the 5-second countdown once two such players are there.
+- **Button and blinds:** the button moves one dealt-in seat clockwise every hand; small blind left of it, big blind left of that. Heads-up, the button posts the small blind, acts first before the flop and last after it.
+- **Moves:** fold, check, call, bet or raise *to* an amount, all-in. A bet is at least the big blind; a raise is at least the previous bet or raise in the round. Going all-in for less is always allowed, but it doesn't reopen the betting for players who already acted.
+- **Streets:** two hole cards each, then the flop (3), turn (1) and river (1), with a betting round before each and after the river. If nobody is left to bet against, the rest of the board is dealt a second apart.
+- **Winning:** everyone else folds and the last player takes every pot without showing; otherwise the best five of seven cards wins (A-2-3-4-5 is a straight). Each all-in makes a side pot; each pot goes to the best hand among the players in it, a tie splits it (odd chips to the first winner clockwise from the button), and an uncalled bet goes back to whoever made it.
+- **Hand names:** Royal flush › Straight flush › Four of a kind › Full house › Flush › Straight › Three of a kind › Two pair › Pair › High card.
+- **Timer:** the table's turn seconds (default 30); running out checks if that's free, else folds. Two timeouts in a row sit you out after the hand. Leaving or being removed mid-hand folds you at once; the seat frees after the hand.
+- **Not at a poker table:** dealers, tips, side-bets, game modes and reactions are Teen Patti only.
+
 ## At the table
 
 - **Reactions:** seated players tap 😀 and pick 👍 😂 😱 🔥; it floats up from their seat on every screen (one a second).

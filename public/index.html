@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/css/ui.css">
   <link rel="stylesheet" href="/css/cards.css">
   <link rel="stylesheet" href="/css/table.css">
+  <link rel="stylesheet" href="/css/poker.css">
 </head>
 <body>
   <!-- ============ LOGIN ============ -->
@@ -132,6 +133,36 @@
         </div>
         <div class="me-slot" id="me-slot"></div>
         <div class="action-bar" id="action-bar"></div>
+      </div>
+    </main>
+
+    <main class="room poker-room" id="poker-room" hidden>
+      <div class="table-wrap">
+        <div class="table-area" id="pk-area">
+          <div class="rail"></div>
+          <div class="felt">
+            <div class="center pk-center">
+              <div class="pk-board" id="pk-board"></div>
+              <div class="pot" id="pk-pot">
+                <div class="pot-amt"><small>POT</small><b id="pk-pot-amt">0</b></div>
+              </div>
+              <div class="stake pk-pots" id="pk-pots" hidden></div>
+              <div class="stake" id="pk-blinds"></div>
+              <div class="status" id="pk-status"></div>
+            </div>
+          </div>
+          <div class="spots" id="pk-spots"></div>
+          <div class="seats" id="pk-seats"></div>
+        </div>
+      </div>
+
+      <div class="bottom">
+        <div class="my-hand">
+          <div class="my-cards" id="pk-my-cards"></div>
+          <div class="my-hand-name" id="pk-my-hand-name"></div>
+        </div>
+        <div class="me-slot" id="pk-me-slot"></div>
+        <div class="action-bar" id="pk-action-bar"></div>
       </div>
     </main>
 

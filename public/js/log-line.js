@@ -1,4 +1,8 @@
-import { fmt } from './cards.js';
+import { fmt, rankLabel } from './cards.js';
+
+const SUIT = { S: '♠', H: '♥', D: '♦', C: '♣' };
+const cardText = (c) => `${rankLabel(c.r)}${SUIT[c.s]}`;
+const STREET = { flop: ['Flop', 0], turn: ['Turn', 3], river: ['River', 4] }; // label, where its new cards start
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -8,6 +12,10 @@ export function logLine(e, name) {
   switch (e.type) {
     case 'win': {
       const who = e.winners.map((w) => `<b>${esc(w.name)}</b>`).join(' & ');
+      if (Array.isArray(e.pots)) { // poker: what the winners took (an uncalled bet handed back is not a win)
+        const won = e.winners.reduce((a, w) => a + w.amount, 0);
+        return `${who} won <b>${fmt(won)}</b>${e.reason === 'fold' ? ' (everyone else folded)' : e.handName ? ` with ${esc(e.handName)}` : ''}`;
+      }
       return `${who} won <b>${fmt(e.pot)}</b>${e.handName ? ` with ${esc(e.handName)}` : ' (everyone else packed)'}`;
     }
     case 'sideshowResult':
@@ -29,7 +37,14 @@ export function logLine(e, name) {
       const net = e.net >= 0 ? `${fmt(e.net)} up` : `${fmt(-e.net)} down`;
       return `<b>${esc(e.name)}</b> left the table ${net} after ${e.hands} hand${e.hands === 1 ? '' : 's'}`;
     }
+    case 'street': {
+      const [label, from] = STREET[e.street] ?? [];
+      return label ? `${label}: ${e.board.slice(from).map(cardText).join(' ')}` : null;
+    }
+    case 'action': // poker: only an all-in makes the log
+      return e.kind === 'allin' ? `<b>${n(e.seat)}</b> is all-in for ${fmt(e.to)}` : null;
     case 'handStart':
+      if (e.bigBlind != null) return `Hand #${e.number} — blinds ${fmt(e.smallBlind)}/${fmt(e.bigBlind)}`;
       return `Hand #${e.number} — ${e.mode ? `${esc(e.mode.name)} — ` : ''}boot ${fmt(e.boot)}`;
     case 'modeVote':
       return `${esc(e.byName)} asks to play <b>${esc(e.modeName)}</b>`;
