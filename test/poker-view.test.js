@@ -147,3 +147,17 @@ test('during a runout there is no turn and the board fills in', () => {
   assert.equal(v.turnEndsIn, null);
   assert.equal(cardCount(v), v.board.length);
 });
+
+test('lastResult.best (the winning five cards) is in the result phase only', () => {
+  const { table, act } = pokerSetup(3, { holes: { 0: 'AS AH', 1: 'KS KH', 2: 'QS QH' }, board: BOARD });
+  toFlop(act);
+  assert.equal(buildPokerView(table, 'p1').lastResult, null); // playing: no lastResult, so no best
+  act(1, 'check'); act(2, 'check'); act(0, 'check');
+  act(1, 'check'); act(2, 'check'); act(0, 'check');
+  act(1, 'check'); act(2, 'check'); act(0, 'check');
+  const v = buildPokerView(table, 'p1');
+  assert.equal(v.phase, 'result');
+  assert.deepEqual(Object.keys(v.lastResult.best), ['0']);
+  assert.equal(v.lastResult.best[0].length, 5);
+  assert.deepEqual(v.lastResult.best, table.lastResult.best);
+});

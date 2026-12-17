@@ -486,7 +486,7 @@ export class PokerTable extends EventEmitter {
     const [seat] = this._live();
     const pot = this._pot();
     this._finish({
-      reason: 'fold', awards: { [seat]: pot }, wonSeats: [seat], pots: [{ amount: pot, winners: [seat] }], reveals: {}, hands: {}, handName: null,
+      reason: 'fold', awards: { [seat]: pot }, wonSeats: [seat], pots: [{ amount: pot, winners: [seat] }], reveals: {}, hands: {}, handName: null, best: {},
     });
   }
 
@@ -507,20 +507,22 @@ export class PokerTable extends EventEmitter {
       if (pot.eligible.length > 1) for (const s of winners) wonSeats.add(s);
       return { amount: pot.amount, winners: h.order.filter((s) => winners.includes(s)) };
     });
-    const best = [...wonSeats].reduce((a, s) => (a === null || compare(s, a) > 0 ? s : a), null);
+    const top = [...wonSeats].reduce((a, s) => (a === null || compare(s, a) > 0 ? s : a), null);
+    const winning = h.order.filter((s) => wonSeats.has(s));
     this._finish({
       reason: 'showdown',
       awards,
-      wonSeats: h.order.filter((s) => wonSeats.has(s)),
+      wonSeats: winning,
       pots,
       reveals: Object.fromEntries(live.map((i) => [i, h.players[i].cards])),
       hands: Object.fromEntries(live.map((i) => [i, ranks[i].name])),
-      handName: best === null ? null : ranks[best].name,
+      handName: top === null ? null : ranks[top].name,
+      best: Object.fromEntries(winning.map((s) => [s, ranks[s].best])), // each winner's five cards
     });
   }
 
   /** Pay out `awards` ({seat: chips}), record the result and start the result timer. */
-  _finish({ reason, awards, wonSeats, pots, reveals, hands, handName }) {
+  _finish({ reason, awards, wonSeats, pots, reveals, hands, handName, best }) {
     if (this.phase !== 'playing') return; // a hand settles exactly once
     const h = this.hand;
     this._clearTurnTimer();
@@ -544,10 +546,10 @@ export class PokerTable extends EventEmitter {
       }
     }
     const board = [...h.board];
-    this.lastResult = { handNumber: h.number, reason, pot, winners, pots, reveals, hands, board };
+    this.lastResult = { handNumber: h.number, reason, pot, winners, pots, reveals, hands, board, best };
     this.phase = 'result';
     this.resultEndsAt = this.clock.now() + this.timing.result;
-    this._emit({ type: 'win', reason, pot, winners, pots, reveals, hands, handName });
+    this._emit({ type: 'win', reason, pot, winners, pots, reveals, hands, handName, best });
     this.emit('handEnd', {
       handNumber: h.number,
       deltas,

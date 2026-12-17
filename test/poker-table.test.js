@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PokerTable, POKER_SEATS } from '../server/game/poker/table.js';
 import { Table } from '../server/game/table.js';
-import { fakeClock, SETTINGS } from './helpers.js';
+import { fakeClock, SETTINGS, h } from './helpers.js';
 import { pokerSetup } from './poker-helpers.js';
 
 const sum = (d) => Object.values(d).reduce((a, b) => a + b, 0);
@@ -320,4 +320,30 @@ test('seating: copy and limits as at Teen Patti', () => {
   table.updateSettings({ turnSeconds: 15 });
   assert.deepEqual(table.settings, { bigBlind: 10, turnSeconds: 15 });
   table.destroy();
+});
+
+test('showdown names the winning five cards', () => {
+  const sorted = (cards) => cards.map((c) => `${c.r}${c.s}`).sort();
+  const { table, act, events } = pokerSetup(2, { holes: { 0: 'AS KS', 1: '2H 3D' }, board: 'QS JS TS 4C 8D' });
+  const checkDown = () => { act(0, 'call'); act(1, 'check'); for (let k = 0; k < 3; k++) { act(1, 'check'); act(0, 'check'); } };
+  checkDown();
+  assert.equal(table.phase, 'result');
+  const best = table.lastResult.best;
+  assert.deepEqual(Object.keys(best), ['0']); // the loser has no entry
+  assert.deepEqual(sorted(best[0]), sorted(h('AS KS QS JS TS')));
+  const win = events.find((e) => e.type === 'win');
+  assert.deepEqual(win.best, best);
+
+  // the board plays: both winners' best five are the five board cards
+  const split = pokerSetup(2, { holes: { 0: '2H 3D', 1: '2D 3H' }, board: 'AS KS QS JS TS' });
+  split.act(0, 'call'); split.act(1, 'check');
+  for (let k = 0; k < 3; k++) { split.act(1, 'check'); split.act(0, 'check'); }
+  assert.deepEqual(Object.keys(split.table.lastResult.best).sort(), ['0', '1']);
+  for (const seat of [0, 1]) assert.deepEqual(sorted(split.table.lastResult.best[seat]), sorted(h('AS KS QS JS TS')));
+
+  // a fold win names nothing
+  const fold = pokerSetup(3);
+  fold.act(0, 'fold'); fold.act(1, 'fold');
+  assert.deepEqual(fold.table.lastResult.best, {});
+  assert.deepEqual(fold.events.find((e) => e.type === 'win').best, {});
 });
