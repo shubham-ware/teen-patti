@@ -373,5 +373,9 @@ input { font: inherit; }
   background: var(--panel); border: 1px solid var(--gold); border-radius: 999px; box-shadow: var(--shadow); animation: toast-in .25s ease-out;
 }
 .away-banner[hidden] { display: none; }
+/* Narrow screens: the banner would sit on the lobby's header or the top seats, so the page makes room under it. */
+@media (max-width: 600px) {
+  body:has(#away-banner:not([hidden])) .lobby, body:has(#away-banner:not([hidden])) .room { padding-top: 66px; }
+}
 .away-banner span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .away-banner .btn { padding: .4em 1.1em; flex: none; }

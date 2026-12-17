@@ -104,8 +104,12 @@ export function createPokerView({ send, getMe = () => null, onScreen = () => tru
       const a = ((90 + (visual(i) * 360) / SEATS) * Math.PI) / 180;
       seatEls[i].style.left = `${50 + 51 * Math.cos(a)}%`;
       seatEls[i].style.top = `${50 + 57 * Math.sin(a)}%`;
-      spotEls[i].style.left = `${50 + 36 * Math.cos(a)}%`;
-      spotEls[i].style.top = `${50 + (short ? 36 : 35) * Math.sin(a)}%`;
+      // Sideways phones show face-up cards over the seat's avatar (poker.css): there is no room on the felt.
+      spotEls[i].style.setProperty('--ax', seatEls[i].style.left);
+      spotEls[i].style.setProperty('--ay', seatEls[i].style.top);
+      // Sideways phones: spots pulled in from the sides, clear of the seat plates.
+      spotEls[i].style.left = `${50 + (short ? 27 : 36) * Math.cos(a)}%`;
+      spotEls[i].style.top = `${50 + (short ? (Math.sin(a) > 0 ? 30 : 34) : 35) * Math.sin(a)}%`;
       spotEls[i].style.transform = '';
     }
   }

@@ -43,17 +43,27 @@
 /* phone held sideways: a fixed compact middle, and your cards beside a two-row action bar */
 @media (max-height: 560px) and (orientation: landscape) {
   .pk-board .card { --w: 22px; }
-  .pk-center { gap: 2px; top: 53%; transform: translate(-50%, -50%); }
-  /* no room for face-down cards around so small a table: the tags say who is in; face-up cards still show */
-  .poker-room .spot-cards:not(.reveal) { display: none; }
+  /* the board, then the pot beside the blinds and the status line, so the middle stays short */
+  .pk-center { gap: 2px 8px; top: 52%; transform: translate(-50%, -50%); grid-template-columns: auto auto; align-items: center; }
+  .pk-board, .pk-pots { grid-column: 1 / -1; }
+  .pk-board { grid-row: 1; }
+  .pk-pots { grid-row: 4; }
+  #pk-pot { grid-column: 1; grid-row: 2 / span 2; }
+  #pk-blinds, #pk-status { grid-column: 2; justify-self: start; text-align: left; line-height: 1.15; }
+  #pk-blinds { grid-row: 2; font-size: .7rem; white-space: nowrap; }
+  #pk-status { grid-row: 3; min-height: 0; max-width: 210px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  /* each spot is one short row: small card backs beside the bet */
+  .poker-room .spot { display: flex; align-items: center; gap: 4px; }
+  .poker-room .spot-cards:not(.reveal) .card.md { --w: 20px; }
+  .poker-room .spot-cards:not(.reveal) .card + .card { margin-left: -9px; }
   .poker-room .spot.revealed .spot-hand, .poker-room .spot.revealed .spot-bet, .poker-room .spot-bet.won { display: none; } /* the status line names the winner */
-  /* face-up cards: small, rank and suit only, so they stay between the seat and the board */
+  /* face-up cards: small, rank and suit only, laid over the seat's avatar, clear of the board */
+  .poker-room .spot.revealed { left: var(--ax) !important; top: calc(var(--ay) - 10px) !important; }
   .poker-room .spot-cards.reveal .card.md { --w: 32px; }
   .poker-room .spot-cards.reveal .corner.br, .poker-room .spot-cards.reveal .pip { display: none; }
   .poker-room .spot-cards.reveal .corner.tl { left: 50%; top: 50%; transform: translate(-50%, -50%); }
   .poker-room .spot-cards.reveal .corner b { font-size: 18px; }
   .poker-room .spot-cards.reveal .corner i { font-size: 15px; }
-  #pk-blinds { display: none; }
   .poker-room .pot-amt { padding: 1px 10px; }
   .poker-room .pot-amt small { font-size: .6rem; }
   .poker-room .pot-amt b { font-size: 1.1rem; }
@@ -79,3 +89,14 @@
   .pk-raise .pill { padding: 4px 4px; font-size: .82rem; }
   .pk-amount { width: 100%; min-width: 0; box-sizing: border-box; padding: 4px 6px; }
 }
+
+/* phone held sideways, at a poker table: the result banner sits small in the bottom-right corner, off the felt */
+@media (max-height: 560px) and (orientation: landscape) {
+  body:has(#poker-room:not([hidden])) .banner {
+    top: auto; bottom: max(8px, env(safe-area-inset-bottom)); left: auto; right: 10px; transform: none;
+    padding: 5px 12px; border-radius: 12px; white-space: normal; max-width: 32vw; animation-name: pk-banner-in;
+  }
+  body:has(#poker-room:not([hidden])) .banner .b-hand { font-size: 1rem; }
+  body:has(#poker-room:not([hidden])) .banner .b-who { font-size: .78rem; }
+}
+@keyframes pk-banner-in { from { transform: scale(.6); opacity: 0; } }
