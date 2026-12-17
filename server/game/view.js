@@ -85,6 +85,8 @@ export function buildView(table, userId) {
         : desk.tipWait(userId) > 0 ? 'Wait a moment before tipping again'
           : table.seats[mySeat].chips < TIP_AMOUNTS[0] ? 'Not enough chips' : null;
   return {
+    tableId: table.id ?? null,
+    tableName: table.name ?? null,
     phase: table.phase,
     dealer: { id: dl.id, name: dl.name, builtin: !!dl.builtin, level: desk.level, levels: dl.levels, versions: dl.versions },
     dealerShift: { hand: desk.handsThisShift, of: table.settings.dealerShiftHands ?? null },
@@ -98,7 +100,8 @@ export function buildView(table, userId) {
       eligible: v.eligible.length, yes: v.yes.size, no: v.no.size, endsIn: remaining(v.endsAt, now),
     } : null,
     paused: table.paused,
-    handNumber: h?.number ?? table.handNumber,
+    // The last hand this table dealt; none before its first (the shared counter would show another table's).
+    handNumber: h?.number ?? (table.dealtHere ? table.handNumber : null),
     countdownEndsIn: remaining(table.countdownEndsAt, now),
     resultEndsIn: remaining(table.resultEndsAt, now),
     settings: { ...table.settings },

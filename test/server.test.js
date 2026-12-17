@@ -28,7 +28,7 @@ async function start(opts = {}) {
     sockets.push(s);
     s.latest = null;
     s.on('state', (st) => { s.latest = st; });
-    s.on('connect', () => resolve(s));
+    s.on('connect', () => s.emit('table:open', { tableId: 1 }, () => resolve(s))); // watch the main table
     s.on('connect_error', reject);
   });
   return { app, base, post, sock };
@@ -128,8 +128,8 @@ test('admin-only actions; added chips show up in leaderboard and seat', async ()
   assert.equal((await call(sa, 'admin:setAdmin', { userId: admin.user.id, value: false })).ok, false); // last admin
   assert.equal((await call(sa, 'admin:resetPin', { userId: pl.user.id, pin: '4321' })).ok, true);
   assert.equal((await post('/api/login', { username: 'Amit', pin: '4321' })).status, 200);
-  assert.equal((await call(sa, 'admin:settings', { boot: 0 })).ok, false);
-  assert.equal((await call(sa, 'admin:settings', { boot: 25 })).ok, true);
+  assert.equal((await call(sa, 'admin:tableSettings', { tableId: 1, boot: 0 })).ok, false);
+  assert.equal((await call(sa, 'admin:tableSettings', { tableId: 1, boot: 25 })).ok, true);
   await until(() => sa.latest?.settings.boot === 25); // Amit's socket was logged out by the PIN reset
 });
 

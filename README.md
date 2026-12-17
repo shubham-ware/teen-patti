@@ -49,6 +49,26 @@ The health check is `/healthz`.
 - **Sort:** Chips, Win rate (hands won ÷ hands played; players with fewer than 10 hands all time, 5 this week or 3 today go below) or Best pot.
 - **Tap a player** (or ☰ → My stats) for their stats: chips, win rate, best hand won at a show, biggest win, current streak and longest win streak, chips won at the table and from side-bets, and a chart of their chips over time.
 
+## Lobby and tables
+
+- **The lobby** is at `/`: every open table with its name, mode, boot and seats filled. Tap one to go to it; each table has its own link, `/t/<id>`, which you can share. The main table (id 1) is always there.
+- **Create a table** from the lobby: a name (1–24 characters), the starting mode (any the admin has on offer) and a boot of 10, 50, 100, 500 or 1000. Each player can have one open table at a time, and there can be 20 tables at most. A table you create closes by itself after 10 minutes with nobody playing at it: no hand on, and nobody seated who is both connected and not sitting out (anyone still seated stands up with their chips). The main table never closes. No table can be created while the server is restarting.
+- **One seat at a time:** you sit at one table only. To sit at another table you move there with your chips; finish your hand or pack first.
+- **Away alerts:** when you are on the lobby or looking at another table, a banner tells you when it is your turn at your table or someone there asks you for a side-show, with a button to jump back. It doesn't show on that table's own screen.
+
+### Poker tables
+
+Pick **Poker** in the create form for a No-Limit Texas Hold'em table: the big blind is one of 10, 50, 100, 500 or 1000 and the small blind is half of it. A poker table's link is `/poker/<id>`; the lobby's **Poker** filter shows only poker tables.
+
+- **9 seats.** You are dealt in when seated, not sitting out and holding at least the big blind; a hand starts after the 5-second countdown once two such players are there.
+- **Button and blinds:** the button moves one dealt-in seat clockwise every hand; small blind left of it, big blind left of that. Heads-up, the button posts the small blind, acts first before the flop and last after it.
+- **Moves:** fold, check, call, bet or raise *to* an amount, all-in. A bet is at least the big blind; a raise is at least the previous bet or raise in the round. Going all-in for less is always allowed, but it doesn't reopen the betting for players who already acted.
+- **Streets:** two hole cards each, then the flop (3), turn (1) and river (1), with a betting round before each and after the river. If nobody is left to bet against, the rest of the board is dealt a second apart.
+- **Winning:** everyone else folds and the last player takes every pot without showing; otherwise the best five of seven cards wins (A-2-3-4-5 is a straight). Each all-in makes a side pot; each pot goes to the best hand among the players in it, a tie splits it (odd chips to the first winner clockwise from the button), and an uncalled bet goes back to whoever made it. Nobody wins more from a player than they matched: chips a folded player put in above everyone still in go back to them.
+- **Hand names:** Royal flush › Straight flush › Four of a kind › Full house › Flush › Straight › Three of a kind › Two pair › Pair › High card.
+- **Timer:** the table's turn seconds (default 30); running out checks if that's free, else folds. Two timeouts in a row sit you out after the hand. Leaving or being removed mid-hand folds you at once, unless you have no decision left: an all-in player, or anyone still in while the rest of the board is being dealt out, stays in and can still win. Either way the seat frees after the hand; if you're still in it, you can sit down again once it ends.
+- **Not at a poker table:** dealers, tips, side-bets, game modes and reactions are Teen Patti only.
+
 ## At the table
 
 - **Reactions:** seated players tap 😀 and pick 👍 😂 😱 🔥; it floats up from their seat on every screen (one a second).
@@ -63,13 +83,16 @@ The health check is `/healthz`.
 
 ## Admin panel
 
-Admins see a ⚙️ button (or open `/admin`):
+Admins see a ⚙️ button (or open `/admin`). Admins can run every table. The **table picker** at the top chooses which table the Players, Dealers, Modes at this table and Table settings sections work on; it starts on the main table each time:
 
 - **Add chips** to any player (also works mid-hand — it tops up their balance, not the pot)
 - Reset a forgotten PIN (logs that player out on every device)
 - **Resume table** — shown only if a finished hand couldn't be saved; the table pauses until it is saved
 - Make / remove admins
-- Table settings: boot, chaal limit, pot limit, turn timer, starting chips (apply from the next hand)
+- **Table settings** for the picked table: boot, chaal limit, pot limit, turn timer (apply from the next hand)
+- **New table defaults:** chaal limit, pot limit and turn timer used by tables created from now on (existing tables keep theirs), plus the global starting chips, dealer shift and tips per level
+- **Modes:** "Modes on offer" is the global list; "Modes at this table" is that table's own list. A mode is in play at a table only when it is on in both. Classic is always on.
+- **Close table:** shown for any table except the main one. A hand in play finishes first, then the table closes and everyone is sent to the lobby.
 
 ## Rules used
 
@@ -77,7 +100,7 @@ Admins see a ⚙️ button (or open `/admin`):
 - Blind chaal = current stake; seen chaal = 2× stake. **Raise** doubles the stake.
 - **Side-show** (seen players, 3+ left): compare privately with the previous player, who may accept or deny. Lower hand packs; a tie goes against whoever asked.
 - **Friendly show** (free, packed players only): ask any player still in the hand who has seen their own cards to show them to you (blind players can't be asked). They get Accept / Deny (15 s, no answer = deny); the hand and their turn carry on meanwhile. Only you see the cards; the table only sees who asked whom and the answer. One ask per player per hand, one open ask at a time.
-- **Show** when two remain: either player pays their chaal; hands revealed to all; a tie goes against whoever asked.
+- **Show** when two remain: costs 2× stake, blind or seen; hands revealed to all; a tie goes against whoever asked.
 - Chaal limit (default 128× boot) stops raises; pot limit (default 1024× boot) forces a showdown among everyone left, ties split the pot.
 - Hand ranking: Trail › Pure sequence › Sequence › Color › Pair › High card. A-K-Q is the top sequence, A-2-3 second.
 - 30 s turn timer; running out packs you. Two timed-out hands in a row → sitting out (tap "I'm back").
@@ -96,7 +119,7 @@ A wild card becomes whatever card makes the best hand, but the three cards of a 
 - **Vote:** any seated player who isn't sitting out or leaving can ask. The vote lasts 10 s and passes when more than half of the voters say yes, so exactly half fails. Voters are the seated players who aren't sitting out or leaving when it starts; the asker counts as yes and silence counts as no. It ends early once the result is certain. Only one vote runs at a time.
 - A passed vote applies from the next hand; the hand in play never changes.
 - A failed ask puts the asker on a 2-minute cooldown; a cancelled vote doesn't. A vote is cancelled if the asker leaves their seat; a voter who leaves counts as no.
-- **Admin:** "Modes on offer" controls which modes can be voted for. Classic is always on. Turning off the next hand's mode returns the table to Classic from the next hand; turning off a mode being voted on cancels the vote.
+- **Admin:** "Modes on offer" (all tables) and "Modes at this table" together control which modes can be voted for. Classic is always on. Turning off the next hand's mode returns the table to Classic from the next hand; turning off a mode being voted on cancels the vote.
 - The "best hand" stat counts Classic hands only.
 
 ## Dealers

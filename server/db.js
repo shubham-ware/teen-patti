@@ -7,6 +7,10 @@ import { MODES } from './game/modes.js';
 
 export const DEFAULT_SETTINGS = { boot: 10, chaalLimitX: 128, potLimitX: 1024, turnSeconds: 30, startingChips: 10000, dealerShiftHands: 10, dealerLevelTips: 100 };
 
+export const MAIN_TABLE_ID = 1;
+const TABLE_KEYS = ['boot', 'chaalLimitX', 'potLimitX', 'turnSeconds'];
+const ALL_MODES = MODES.map((m) => m.id);
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -47,6 +51,18 @@ CREATE TABLE IF NOT EXISTS dealers (
   name TEXT NOT NULL,
   position INTEGER NOT NULL,
   images_json TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TABLE IF NOT EXISTS tables (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  game TEXT NOT NULL DEFAULT 'teenpatti',
+  created_by INTEGER REFERENCES users(id),
+  created_at INTEGER NOT NULL,
+  closed_at INTEGER,
+  settings_json TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  enabled_modes_json TEXT NOT NULL,
+  dealer_shift_json TEXT
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ledger_at ON ledger(at);
@@ -90,6 +106,30 @@ const toUser = (row) => row && {
   lastSeen: row.last_seen,
   pinHash: row.pin_hash,
   pinSalt: row.pin_salt,
+};
+
+const parseJson = (json, fallback) => {
+  try {
+    return JSON.parse(json) ?? fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+const toTable = (row) => {
+  const modes = parseJson(row.enabled_modes_json, null);
+  const shift = parseJson(row.dealer_shift_json, null);
+  return {
+    id: row.id,
+    name: row.name,
+    game: row.game,
+    createdBy: row.created_by,
+    createdAt: row.created_at,
+    settings: parseJson(row.settings_json, {}),
+    modeId: row.mode,
+    enabledModes: Array.isArray(modes) ? modes : ALL_MODES,
+    dealerShift: shift && typeof shift === 'object' ? shift : null,
+  };
 };
 
 export function openDb(path = 'data/teenpatti.db') {
@@ -141,14 +181,14 @@ export function openDb(path = 'data/teenpatti.db') {
      * deltas: {userId: net}, stats: {userId: {won: bool}}; sideDeltas: spectators' side-bet results.
      * Each must sum to zero. Returns hand id.
      */
-    applyHandResult({ pot, winnerIds, summary, deltas, stats, sideDeltas = {} }) {
+    applyHandResult({ pot, winnerIds, summary, deltas, stats, sideDeltas = {} }, tableId = MAIN_TABLE_ID) {
       const sum = Object.values(deltas).reduce((a, b) => a + b, 0);
       if (sum !== 0) throw new Error(`hand deltas must sum to zero, got ${sum}`);
       const sideSum = Object.values(sideDeltas).reduce((a, b) => a + b, 0);
       if (sideSum !== 0) throw new Error(`side-bet deltas must sum to zero, got ${sideSum}`);
       return tx(() => {
-        const r = q('INSERT INTO hands (ended_at, pot, winner_ids, summary_json) VALUES (?, ?, ?, ?)')
-          .run(now(), pot, JSON.stringify(winnerIds), JSON.stringify(summary));
+        const r = q('INSERT INTO hands (ended_at, pot, winner_ids, summary_json, table_id) VALUES (?, ?, ?, ?, ?)')
+          .run(now(), pot, JSON.stringify(winnerIds), JSON.stringify(summary), tableId);
         const handId = Number(r.lastInsertRowid);
         for (const [uid, delta] of Object.entries(deltas)) {
           const won = stats[uid]?.won ? 1 : 0;
@@ -237,6 +277,22 @@ export function openDb(path = 'data/teenpatti.db') {
         chart,
       };
     },
+    listTables: () => q('SELECT * FROM tables WHERE closed_at IS NULL ORDER BY id').all().map(toTable),
+    createTable({ game = 'teenpatti', name, createdBy, settings, modeId, enabledModes }) {
+      const r = q(`INSERT INTO tables (name, game, created_by, created_at, settings_json, mode, enabled_modes_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`).run(name, game, createdBy ?? null, now(), JSON.stringify(settings), modeId, JSON.stringify(enabledModes));
+      return toTable(q('SELECT * FROM tables WHERE id = ?').get(Number(r.lastInsertRowid)));
+    },
+    /** Only the keys given change. */
+    updateTable(id, { settings, modeId, enabledModes, dealerShift }) {
+      tx(() => {
+        if (settings !== undefined) q('UPDATE tables SET settings_json = ? WHERE id = ?').run(JSON.stringify(settings), id);
+        if (modeId !== undefined) q('UPDATE tables SET mode = ? WHERE id = ?').run(modeId, id);
+        if (enabledModes !== undefined) q('UPDATE tables SET enabled_modes_json = ? WHERE id = ?').run(JSON.stringify(enabledModes), id);
+        if (dealerShift !== undefined) q('UPDATE tables SET dealer_shift_json = ? WHERE id = ?').run(dealerShift === null ? null : JSON.stringify(dealerShift), id);
+      });
+    },
+    closeTable: (id) => q('UPDATE tables SET closed_at = ? WHERE id = ?').run(now(), id),
     getSettings() {
       const out = { ...DEFAULT_SETTINGS };
       for (const { key, value } of q('SELECT key, value FROM settings').all()) {
@@ -359,5 +415,19 @@ export function openDb(path = 'data/teenpatti.db') {
     countAdmins: () => q('SELECT COUNT(*) AS n FROM users WHERE is_admin = 1').get().n,
     close: () => sql.close(),
   };
+  // Migration: hands belong to a table; the main table is built from the global settings rows.
+  tx(() => {
+    if (!q('PRAGMA table_info(hands)').all().some((c) => c.name === 'table_id')) {
+      sql.exec(`ALTER TABLE hands ADD COLUMN table_id INTEGER NOT NULL DEFAULT ${MAIN_TABLE_ID}`);
+    }
+    if (!q('SELECT 1 FROM tables WHERE id = ?').get(MAIN_TABLE_ID)) {
+      const g = db.getSettings();
+      const settings = Object.fromEntries(TABLE_KEYS.map((k) => [k, g[k]]));
+      const shift = db.getDealerShift();
+      q(`INSERT INTO tables (id, name, created_at, settings_json, mode, enabled_modes_json, dealer_shift_json)
+        VALUES (?, 'Main table', ?, ?, ?, ?, ?)`).run(MAIN_TABLE_ID, now(), JSON.stringify(settings), db.getTableMode(),
+        JSON.stringify(db.getEnabledModes()), shift ? JSON.stringify(shift) : null);
+    }
+  });
   return db;
 }

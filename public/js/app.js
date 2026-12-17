@@ -1,12 +1,15 @@
 /* global io */
 import { cardEl, fmt } from './cards.js';
 import { createTableView } from './table-view.js';
+import { createPokerView } from './poker-view.js';
 import { createAdmin } from './admin.js';
 import { logLine } from './log-line.js';
 import { nextModeId } from './mode-text.js';
 import { createStats } from './stats.js';
-import { toast } from './fx.js';
+import { toast, speed } from './fx.js';
 import { createDealerImages } from './dealer-img.js';
+import { parseRoute, tablePath } from './route.js';
+import { createLobby } from './lobby.js';
 import { sfx, unlock, isMuted, setMuted } from './sound.js';
 
 const $ = (id) => document.getElementById(id);
@@ -36,13 +39,109 @@ function send(event, payload = {}) {
 
 const images = createDealerImages({ getToken: () => store.get('tp-token') });
 const showLevels = () => store.get('tp-dealer-levels') === '1';
-const table = createTableView({ send, getMe: () => me, images, showLevels });
+// A seat or side-bet tap counts only once the screen shows the table the page is on (see openRoute).
+const onScreen = () => route.view === 'table' && route.tableId === tableOnScreen;
+const table = createTableView({ send, getMe: () => me, images, showLevels, onScreen });
+// The poker screen counts as on screen only while it is the screen showing (not behind the lobby or a Teen Patti table).
+const poker = createPokerView({ send, getMe: () => me, onScreen: () => onScreen() && screen === poker });
 const admin = createAdmin({ send, getMe: () => me, images, getToken: () => store.get('tp-token') });
 const stats = createStats({ send });
+const lobby = createLobby({ send, getMe: () => me, onOpenTable: (path) => go(path) });
+
+// ---------- routes: / the lobby, /t/<id> a table, /admin the lobby with the admin panel ----------
+let route = parseRoute(location.pathname);
+let routeSeq = 0; // only the latest route's reply counts
+let tableOnScreen = null; // the table whose state is showing, null on the lobby
+let screen = table; // the screen showing it: the Teen Patti one or the poker one
+let logTableId = null; // the table the hand log is about
+
+function go(path) {
+  if (location.pathname !== path) history.pushState(null, '', path);
+  openRoute();
+}
+window.addEventListener('popstate', () => openRoute());
+
+/** Ask the server for what the current path shows. The table screen appears once that table's state arrives. */
+async function openRoute() {
+  route = parseRoute(location.pathname);
+  const n = ++routeSeq;
+  paintAway();
+  if (route.view === 'table') {
+    const r = await send('table:open', { tableId: route.tableId }); // a refusal is toasted: "That table has closed"
+    if (n === routeSeq && !r.ok && r.error === 'That table has closed') {
+      history.replaceState(null, '', '/');
+      openRoute();
+    }
+    return;
+  }
+  showLobbyScreen();
+  const r = await send('lobby:open');
+  if (n !== routeSeq || !r.ok) return;
+  lobby.show(r.tables, r.modes);
+  if (route.view === 'admin' && me?.isAdmin && !admin.isOpen()) admin.open();
+}
+
+function showLobbyScreen() {
+  tableOnScreen = null;
+  view = null;
+  $('room').hidden = true;
+  $('poker-room').hidden = true;
+  $('btn-tables').hidden = true;
+  $('table-name').textContent = '';
+  $('hand-no').textContent = '';
+  // The table's own overlays: a side-show request comes back as the away banner.
+  for (const id of ['sideshow-modal', 'tip-sheet', 'mode-modal']) $(id).hidden = true;
+  updateMenu();
+}
+
+function showTableScreen(tableId, game) {
+  if (tableOnScreen === tableId) return;
+  if (logTableId !== tableId) { // the hand log was another table's
+    log.length = 0;
+    $('log').innerHTML = '';
+    logTableId = tableId;
+  }
+  tableOnScreen = tableId;
+  lobby.hide();
+  screen = game === 'poker' ? poker : table;
+  if (game === 'poker') for (const id of ['sideshow-modal', 'tip-sheet', 'mode-modal']) $(id).hidden = true; // Teen Patti overlays
+  $('room').hidden = game === 'poker';
+  $('poker-room').hidden = game !== 'poker';
+  $('btn-tables').hidden = false;
+  screen.layout();
+}
+
+// ---------- away banner: your turn, or a side-show request, at a table you aren't looking at ----------
+const aways = new Map(); // tableId -> its latest `away`, oldest first
+let awayTableId = null;
+function paintAway() {
+  const here = route.view === 'table' ? route.tableId : null;
+  const a = [...aways.values()].reverse().find((x) => x.tableId !== here);
+  $('away-banner').hidden = !a;
+  if (!a) return;
+  awayTableId = a.tableId;
+  $('away-text').textContent = a.kind === 'sideshow' ? `${a.fromName} wants a side-show at ${a.tableName}` : `Your turn at ${a.tableName}`;
+}
+$('away-go').addEventListener('click', () => go(`/t/${awayTableId}`));
+$('btn-tables').addEventListener('click', () => go('/'));
+
+/** Your side-bet's result, at whichever table it was and wherever you are now. */
+function sideBetToast(e) {
+  const mine = e.bets.find((b) => b.userId === me?.id);
+  if (!mine) return;
+  const at = e.tableId != null && e.tableId !== tableOnScreen ? ` at ${e.tableName}` : '';
+  setTimeout(() => {
+    if (e.refunded) toast(`Nobody backed the winner${at}: your ${fmt(mine.amount)} side-bet is returned`);
+    else if (mine.net > 0) { toast(`Your side-bet${at} won ${fmt(mine.net)}!`); sfx.win(); }
+    else toast(`Your side-bet on ${mine.seatName ?? 'them'}${at} lost ${fmt(mine.amount)}`, 'err');
+  }, speed(1200));
+}
 
 // ---------- login ----------
 let registering = false;
 function showLogin() {
+  aways.clear();
+  paintAway();
   $('game-view').hidden = true;
   $('login-view').hidden = false;
   const fan = document.querySelector('.login-fan');
@@ -90,7 +189,8 @@ function connect(token) {
   socket.on('connect', () => {
     $('login-view').hidden = true;
     $('game-view').hidden = false;
-    table.layout();
+    aways.clear(); // the server sends the ones still open
+    openRoute(); // after a reconnect too: the server forgot what this socket was looking at
     loadPeriod();
   });
   socket.on('connect_error', (err) => {
@@ -106,18 +206,46 @@ function connect(token) {
     if (reason !== 'io client disconnect') toast('Connection lost — reconnecting…', 'err');
   });
   socket.on('state', (v) => {
+    if (route.view !== 'table' || v.tableId !== route.tableId) return; // left that table since
+    const game = v.game ?? 'teenpatti';
+    if (game !== route.game) { // opened by the wrong path: show the right one
+      history.replaceState(null, '', tablePath(v.tableId, game));
+      route = parseRoute(location.pathname);
+    }
+    showTableScreen(v.tableId, game);
     view = v;
     viewAt = performance.now();
-    table.render(v);
+    screen.render(v);
     updateMenu();
   });
   socket.on('event', (e) => {
-    table.onEvent(e);
+    if (e.type === 'sideBetResult') sideBetToast(e);
+    // Sent to you alone (it names its table): a side-bet result from a table you have left shows as the toast only.
+    if (e.tableId != null && e.tableId !== tableOnScreen) return;
+    screen.onEvent(e);
     addLog(e);
+  });
+  socket.on('lobby', (rows) => lobby.update(rows));
+  socket.on('tableClosed', ({ tableId }) => {
+    if (route.view !== 'table' || route.tableId !== tableId) return;
+    toast('That table has closed', 'err');
+    history.replaceState(null, '', '/');
+    openRoute();
+  });
+  socket.on('away', (a) => {
+    aways.delete(a.tableId);
+    aways.set(a.tableId, a);
+    paintAway();
+  });
+  socket.on('away:clear', ({ tableId }) => {
+    aways.delete(tableId);
+    paintAway();
   });
   socket.on('me', (m) => {
     if (!m) return;
+    const moved = m.tableId !== me?.tableId;
     me = m;
+    if (moved) lobby.update(); // the ● marks the table you're seated at
     $('my-balance').querySelector('b').textContent = fmt(m.chips);
     $('btn-admin').hidden = !m.isAdmin;
     $('m-admin').hidden = !m.isAdmin;
@@ -239,9 +367,11 @@ function addLog(e) {
 function updateMenu() {
   const seat = view?.me.seat;
   const s = seat != null ? view.seats[seat] : null;
-  $('react-menu').hidden = !s; // reactions float over your own seat
-  if (!s) $('react-pop').hidden = true;
+  const tp = view?.game !== 'poker'; // tips, reactions and modes are Teen Patti only
+  $('react-menu').hidden = !s || !tp; // reactions float over your own seat
+  if (!s || !tp) $('react-pop').hidden = true;
   $('m-stand').hidden = !s;
+  $('m-tip').hidden = !view || !tp;
   $('m-sitout').hidden = !s;
   paintModeItem();
   if (s) $('m-sitout').textContent = s.sittingOut ? "I'm back — deal me in" : 'Sit out next hands';
@@ -252,7 +382,7 @@ let viewAt = 0;
 function paintModeItem() {
   const b = $('m-mode');
   const req = view?.me.modeRequest;
-  b.hidden = view?.me.seat == null || !req;
+  b.hidden = view?.me.seat == null || !req || view.game === 'poker';
   if (b.hidden) return;
   b.disabled = !req.allowed;
   const secs = req.cooldownEndsIn > 0 ? Math.ceil((req.cooldownEndsIn - (performance.now() - viewAt)) / 1000) : 0;
@@ -290,7 +420,7 @@ paintLevels();
 $('m-levels').addEventListener('click', () => {
   store.set('tp-dealer-levels', showLevels() ? '0' : '1');
   paintLevels();
-  if (view) table.render(view);
+  if (view && view.game !== 'poker') table.render(view);
 });
 
 const drawer = $('drawer');

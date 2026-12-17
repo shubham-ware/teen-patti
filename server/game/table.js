@@ -30,8 +30,9 @@ const dealerSettings = (s = {}) => Object.fromEntries(
  * Emits 'event' (animation cues), 'change' (state changed), 'handEnd' (persist deltas).
  */
 export class Table extends EventEmitter {
-  constructor({ settings, clock = realClock, deckFn = () => shuffle(createDeck()), handNumber = 0, timing = {}, modeId = 'classic', enabledModes = MODES.map((m) => m.id), desk }) {
+  constructor({ settings, clock = realClock, deckFn = () => shuffle(createDeck()), handNumber = 0, nextHandNumber = null, timing = {}, modeId = 'classic', enabledModes = MODES.map((m) => m.id), desk }) {
     super();
+    this.game = 'teenpatti';
     this.enabledModes = [...new Set([...enabledModes, 'classic'])];
     if (!this.enabledModes.includes(modeId)) modeId = 'classic';
     this.vote = null; // live vote to change the mode, see proposeMode
@@ -43,6 +44,8 @@ export class Table extends EventEmitter {
     this.clock = clock;
     this.deckFn = deckFn;
     this.handNumber = handNumber;
+    this.nextHandNumber = nextHandNumber; // shared counter across tables (the registry's); else this table counts on its own
+    this.dealtHere = false; // has this table dealt a hand? Until then handNumber is another table's
     this.seats = Array(MAX_SEATS).fill(null);
     this.phase = 'waiting'; // waiting | countdown | playing | result
     this.hand = null;
@@ -52,7 +55,7 @@ export class Table extends EventEmitter {
     this.resultEndsAt = null;
     this.timer = null; // countdown / result timer
     this.turnTimer = null;
-    this.paused = null; // null | 'saveFailed' | 'restarting': no new hand is dealt while set
+    this.paused = null; // null | 'saveFailed' | 'restarting' | 'closing': no new hand is dealt while set
     this.unsaved = new Set(); // userIds with a hand result that failed to save (set by the app)
     this.desk = desk ?? new DealerDesk({ roster: [], settings: dealerSettings(settings) });
     this.desk.on('event', (e) => this._emit(e));
@@ -75,6 +78,11 @@ export class Table extends EventEmitter {
   seatOf(userId) {
     const i = this.seats.findIndex((s) => s && s.userId === userId);
     return i === -1 ? null : i;
+  }
+
+  /** Everyone with a seat, those leaving at the end of the hand included. */
+  seatedUserIds() {
+    return this.seats.filter(Boolean).map((s) => s.userId);
   }
 
   sit(userId, name, chips, seatIndex) {
@@ -291,7 +299,8 @@ export class Table extends EventEmitter {
     const { boot, chaalLimitX, potLimitX, turnSeconds } = this.settings;
     const dealer = this.lastDealer === null ? eligible[0] : this._nextIn(eligible, this.lastDealer);
     this.lastDealer = dealer;
-    this.handNumber += 1;
+    this.handNumber = this.nextHandNumber ? this.nextHandNumber() : this.handNumber + 1;
+    this.dealtHere = true;
     const deck = this.deckFn();
     const order = [];
     for (let i = this._nextIn(eligible, dealer); order.length < eligible.length; i = this._nextIn(eligible, i)) order.push(i);
@@ -537,7 +546,7 @@ export class Table extends EventEmitter {
     out.pack = true;
     if (chips >= chaal) out.chaal = chaal;
     if (h.stake * 2 <= h.stakeCap && chips >= chaal * 2) out.raise = chaal * 2;
-    if (activeCount === 2 && chips >= chaal) out.show = chaal;
+    if (activeCount === 2 && chips >= 2 * h.stake) out.show = 2 * h.stake; // show costs 2x stake, blind or seen
     if (activeCount >= 3 && p.seen && chips >= chaal && h.players[this._prevActive(seat)].seen) out.sideshow = chaal;
     return out;
   }
@@ -592,8 +601,8 @@ export class Table extends EventEmitter {
       }
       case 'show': {
         if (activeCount !== 2) fail('Show is only allowed when two players remain');
-        if (chips < chaal) fail('Not enough chips');
-        this._bet(seat, chaal, 'show');
+        if (chips < 2 * h.stake) fail('Not enough chips');
+        this._bet(seat, 2 * h.stake, 'show');
         this.seats[seat].missed = 0;
         const other = this._active().find((i) => i !== seat);
         const c = this._mode().compare(h.players[seat].cards, h.players[other].cards, this._ctx());
@@ -748,7 +757,7 @@ export class Table extends EventEmitter {
     const results = bets.map((b) => {
       const got = payout.get(b) ?? 0;
       deltas[b.userId] = got - b.amount;
-      return { userId: b.userId, name: b.name, seat: b.seat, amount: b.amount, payout: got, net: got - b.amount };
+      return { userId: b.userId, name: b.name, seat: b.seat, seatName: this.seats[b.seat]?.name ?? null, amount: b.amount, payout: got, net: got - b.amount };
     });
     return { deltas, summary: { pool, refunded: !backed, bets: results } };
   }

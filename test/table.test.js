@@ -85,10 +85,28 @@ test('last player remaining wins; deltas sum to zero', () => {
 test('show: better hand wins and both hands are public', () => {
   const { table, act, ends } = setup(2, { hands: { 0: 'AS AH AD', 1: 'KS QH 2D' } });
   act(1, 'chaal'); // blind 10
-  act(0, 'show'); // blind show costs stake 10
+  act(0, 'show'); // show costs 2x stake = 20, blind or seen
   assert.deepEqual(ends[0].deltas, { u0: 20, u1: -20 });
   assert.equal(Object.keys(table.lastResult.reveals).length, 2);
   assert.equal(table.lastResult.handName, 'Trail');
+});
+
+test('show costs 2x the current stake, blind or seen', () => {
+  const { table, act, ends } = setup(2, { hands: { 0: 'KS QH 2D', 1: 'AS AH AD' } });
+  act(1, 'chaal'); // blind 10
+  assert.equal(table.actionsFor('u0').show, 20); // blind: 2x stake, not the blind chaal of 10
+  table.act('u0', { type: 'see' });
+  assert.equal(table.actionsFor('u0').show, 20); // seen: still 2x stake
+  act(0, 'show'); // loses: boot 10 + show 20
+  assert.deepEqual(ends[0].deltas, { u0: -30, u1: 30 });
+});
+
+test('show needs chips for 2x the stake', () => {
+  const { table, act } = setup(2);
+  act(1, 'chaal'); // blind 10
+  table.seats[0].chips = 15; // enough for a blind chaal, not a show
+  assert.equal(table.actionsFor('u0').show, null);
+  assert.throws(() => act(0, 'show'), /chips/i);
 });
 
 test('show tie: the player who asked loses', () => {

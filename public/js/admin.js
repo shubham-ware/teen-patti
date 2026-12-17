@@ -7,36 +7,93 @@ const $ = (id) => document.getElementById(id);
 export function createAdmin({ send, getMe, images, getToken }) {
   const modal = $('admin-modal');
   const list = $('admin-users');
-  const form = $('admin-settings');
+  const form = $('admin-settings'); // global settings and the defaults for new tables
+  const tableForm = $('admin-table-settings');
+  const picker = $('admin-table');
+  const MAIN = 1;
+  let tableId = MAIN; // the table the panel is working on; nothing is remembered across reloads
+  let tableNames = new Map();
+
+  function fillForm(f, values) {
+    // leave a field alone while it is being edited, so a background refresh doesn't eat the typing
+    for (const [k, val] of Object.entries(values)) if (f.elements[k] && f.elements[k] !== document.activeElement) f.elements[k].value = val;
+  }
 
   $('admin-resume').addEventListener('click', async () => {
-    const r = await send('admin:resume');
+    const r = await send('admin:resume', { tableId });
     if (r.ok) toast('Table resumed');
     refresh();
   });
 
-  async function refresh() {
-    const r = await send('admin:users');
-    if (!r.ok) return;
+  $('admin-close-table').addEventListener('click', async () => {
+    const btn = $('admin-close-table');
+    if (!btn.classList.contains('armed')) { btn.classList.add('armed'); btn.textContent = 'Tap again to close'; return; }
+    const r = await send('admin:closeTable', { tableId });
+    // A table paused after a failed save closes once Resume saves its hand: the panel stays on it for that.
+    if (r.ok && r.waitsForResume) toast('Closes after you press Resume on this table');
+    else if (r.ok) { toast('Closing the table'); tableId = MAIN; }
+    refresh();
+  });
+
+  picker.addEventListener('change', () => { tableId = Number(picker.value); refresh(); });
+
+  function renderPicker(tables) {
+    tableNames = new Map(tables.map((t) => [t.id, t.main ? 'Main table' : t.name]));
+    picker.innerHTML = '';
+    for (const t of tables) {
+      const o = document.createElement('option');
+      o.value = t.id;
+      o.textContent = `${tableNames.get(t.id)} (${t.seated}/${t.maxSeats})`;
+      picker.appendChild(o);
+    }
+    picker.value = String(tableId);
+    const btn = $('admin-close-table');
+    btn.hidden = tableId === MAIN;
+    btn.classList.remove('armed');
+    btn.textContent = 'Close table';
+  }
+
+  /** A poker table has no dealers, modes, boot, chaal or pot limit: hide those and show the big blind. */
+  function paintGame(poker) {
+    for (const el of modal.querySelectorAll('.tp-only')) el.hidden = poker;
+    for (const el of modal.querySelectorAll('.poker-only')) el.hidden = !poker;
+    for (const el of tableForm.querySelectorAll('.tp-only input')) el.disabled = poker; // disabled fields aren't sent
+    for (const el of tableForm.querySelectorAll('.poker-only input')) el.disabled = !poker;
+  }
+
+  async function refresh(retry = true) {
+    const asked = tableId;
+    const r = await send('admin:users', { tableId: asked });
+    if (asked !== tableId) return; // the picker moved on while this was in flight
+    if (!r.ok) {
+      if (retry && tableId !== MAIN && /closed/.test(r.error ?? '')) { tableId = MAIN; return refresh(false); } // the picked table is gone
+      return;
+    }
+    if (!r.tables.some((t) => t.id === tableId)) tableId = MAIN;
+    renderPicker(r.tables);
     $('admin-paused').hidden = r.paused !== 'saveFailed';
     renderUsers(r.users);
-    renderModes(r.modes ?? []);
-    if (!$('dealer-list').contains(document.activeElement) && !$('dealer-list').querySelector('.dealer-confirm')) refreshDealers(); // don't wipe an edit or a pending delete
-    for (const [k, val] of Object.entries(r.settings)) if (form.elements[k]) form.elements[k].value = val;
+    paintGame(r.table.game === 'poker');
+    renderModes(r.modes ?? [], r.table.game === 'poker');
+    if (r.table.game !== 'poker' && !$('dealer-list').contains(document.activeElement) && !$('dealer-list').querySelector('.dealer-confirm')) refreshDealers(); // don't wipe an edit or a pending delete
+    fillForm(tableForm, r.table.settings);
+    fillForm(form, { ...r.settings, ...r.defaults });
   }
 
 
   // ---------- dealers ----------
   async function refreshDealers(payload) {
-    const r = payload ?? await send('admin:dealers');
-    if (!r?.ok) return;
+    const asked = tableId;
+    const r = payload ?? await send('admin:dealers', { tableId: asked });
+    if (!r?.ok || asked !== tableId) return;
     renderDealers(r);
   }
 
   /** Run an admin:dealer op; the ack carries the fresh roster, so the list repaints from it. */
   async function dealerOp(body) {
-    const r = await send('admin:dealer', body);
-    if (r.ok) renderDealers(r);
+    const asked = tableId;
+    const r = await send('admin:dealer', { ...body, tableId: asked });
+    if (r.ok && asked === tableId) renderDealers(r);
     return r;
   }
 
@@ -155,8 +212,17 @@ export function createAdmin({ send, getMe, images, getToken }) {
     if (r.ok) toast(changeNowMessage(r.shift));
   });
 
-  function renderModes(modes) {
-    const box = $('admin-modes');
+  function renderModes(modes, poker = false) {
+    // global list: what can be offered anywhere
+    renderChecklist($('admin-modes'), modes, (m) => m.global, () => false, async (enabled) => send('admin:modes', { enabled }));
+    if (poker) return; // no per-table modes at a poker table (that section is hidden)
+    // this table's own list: a mode off globally is shown off and can't be ticked, but the table keeps its own
+    // flag for it (sent back unchanged), so turning the mode on globally again brings it back here
+    const ownOff = modes.filter((m) => !m.global && m.enabled).map((m) => m.id);
+    renderChecklist($('admin-table-modes'), modes, (m) => m.global && m.enabled, (m) => !m.global, async (enabled) => send('admin:tableModes', { tableId, enabled: [...enabled, ...ownOff] }));
+  }
+
+  function renderChecklist(box, modes, isOn, isDisabled, save) {
     box.innerHTML = '';
     for (const m of modes) {
       const label = document.createElement('label');
@@ -164,8 +230,9 @@ export function createAdmin({ send, getMe, images, getToken }) {
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.value = m.id;
-      cb.checked = m.id === 'classic' || m.enabled;
-      cb.disabled = m.id === 'classic'; // Classic is always on offer
+      cb.checked = m.id === 'classic' || isOn(m);
+      cb.disabled = m.id === 'classic' || isDisabled(m); // Classic is always on
+      if (cb.disabled && m.id !== 'classic') label.classList.add('off');
       const nm = document.createElement('span');
       nm.textContent = m.name;
       label.append(cb, nm);
@@ -173,7 +240,7 @@ export function createAdmin({ send, getMe, images, getToken }) {
     }
     box.onchange = async () => {
       const enabled = [...box.querySelectorAll('input:checked')].map((i) => i.value);
-      const r = await send('admin:modes', { enabled });
+      const r = await save(enabled);
       if (r.ok) toast('Modes updated');
       refresh();
     };
@@ -188,7 +255,7 @@ export function createAdmin({ send, getMe, images, getToken }) {
       row.innerHTML = `
         <div class="info">
           <b><span class="dot ${u.online ? 'on' : ''}"></span><span class="nm"></span>${u.isAdmin ? '<span class="badge">ADMIN</span>' : ''}</b>
-          <small>${fmt(u.chips)} chips · ${u.handsWon}/${u.handsPlayed} hands won${u.seated ? ' · seated' : ''}</small>
+          <small>${fmt(u.chips)} chips · ${u.handsWon}/${u.handsPlayed} hands won<span class="at"></span></small>
         </div>
         <div class="ctrl">
           <input type="number" min="1" step="100" placeholder="Amount" class="amt" aria-label="Chips to add">
@@ -202,6 +269,7 @@ export function createAdmin({ send, getMe, images, getToken }) {
           ${u.seated && u.id !== me?.id ? '<button class="btn btn-red kick">Remove from seat</button>' : ''}
         </div>`;
       row.querySelector('.nm').textContent = u.username;
+      if (u.seated) row.querySelector('.at').textContent = ` · seated at ${tableNames.get(u.tableId) ?? 'a table'}`;
       const add = async (amount) => {
         const r = await send('admin:addChips', { userId: u.id, amount: Number(amount) });
         if (r.ok) { toast(`Added ${fmt(amount)} chips to ${u.username}`); refresh(); }
@@ -232,13 +300,18 @@ export function createAdmin({ send, getMe, images, getToken }) {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(form));
     const r = await send('admin:settings', data);
-    if (r.ok) toast('Settings saved — they apply from the next hand');
+    if (r.ok) toast('Saved — new tables use the defaults from now on');
+  });
+  tableForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const r = await send('admin:tableSettings', { ...Object.fromEntries(new FormData(tableForm)), tableId });
+    if (r.ok) toast('Table settings saved — they apply from the next hand');
   });
 
   $('admin-close').addEventListener('click', () => close());
   modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
 
-  function open() { modal.hidden = false; refresh(); }
+  function open() { modal.hidden = false; tableId = MAIN; refresh(); }
   function close() {
     modal.hidden = true;
     if (location.pathname === '/admin') history.replaceState(null, '', '/');

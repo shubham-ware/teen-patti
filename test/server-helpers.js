@@ -22,7 +22,8 @@ export async function start(opts = {}) {
     });
     return r.json();
   };
-  const sock = (token) => new Promise((resolve, reject) => {
+  /** Connect, then open table `open` (1 by default; null opens none) and resolve once it is acked. */
+  const sock = (token, { open = 1 } = {}) => new Promise((resolve, reject) => {
     const s = connect(base, { auth: { token }, transports: ['websocket'], forceNew: true });
     sockets.push(s);
     s.states = [];
@@ -30,8 +31,16 @@ export async function start(opts = {}) {
     s.latest = null;
     s.on('state', (st) => { s.latest = st; s.states.push(st); });
     s.on('event', (e) => s.events.push(e));
+    s.lobbyEvents = 0;
+    s.on('lobby', (rows) => { s.lobbyRows = rows; s.lobbyEvents++; });
     s.on('me', (m) => { s.me = m; });
-    s.on('connect', () => resolve(s));
+    s.once('connect', () => {
+      if (open === null) return resolve(s);
+      s.timeout(2000).emit('table:open', { tableId: open }, (err, r) => {
+        if (err || !r?.ok) reject(new Error(err ? 'table:open: no ack' : r.error));
+        else resolve(s);
+      });
+    });
     s.on('connect_error', reject);
   });
   /** Register and connect each name; returns sockets in the same order. */

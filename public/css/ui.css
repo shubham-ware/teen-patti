@@ -292,6 +292,10 @@ input { font: inherit; }
 .mode-opt small { color: var(--ink-dim); }
 .menu-pop button:disabled { opacity: .55; cursor: default; }
 .admin-modes { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 12px; }
+.admin-picker { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 8px 0 12px; }
+.admin-picker label { display: flex; gap: 8px; align-items: center; }
+.admin-picker select { background: rgba(0,0,0,.4); border: 1px solid var(--panel-line); color: var(--ink); border-radius: 8px; padding: 6px 8px; }
+.admin-mode.off { opacity: .5; }
 .admin-mode { display: flex; gap: 6px; align-items: center; }
 
 /* ================= dealers: tip sheet (overlay, never in the action bar) and admin ================= */
@@ -325,3 +329,53 @@ input { font: inherit; }
 .dealer-thumb { display: inline-grid; gap: 3px; justify-items: center; }
 .dealer-thumb .btn { padding: .2em .5em; font-size: .7rem; }
 .dealer-row .not-ready { color: #f0a050; font-weight: 700; }
+
+/* ================= lobby: the list of tables, the create form, the away banner ================= */
+.room[hidden], .lobby[hidden], .btn-tables[hidden] { display: none; }
+.btn-tables { padding: .4em .8em; font-size: .9rem; white-space: nowrap; }
+.table-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gold-3); font-weight: 700; }
+.lobby { flex: 1; min-height: 0; overflow: auto; width: min(860px, 100%); margin: 0 auto; padding: 8px 14px max(24px, env(safe-area-inset-bottom)); display: grid; align-content: start; gap: 12px; }
+.lobby-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.lobby-title { font-family: var(--font-display); color: var(--gold); margin: 0; font-size: 1.6rem; letter-spacing: .05em; font-weight: 400; }
+.lobby-filter { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.06); justify-self: start; }
+.lobby-filter button { min-height: 36px; padding: 0 14px; border: 0; border-radius: 8px; background: none; color: var(--ink-dim); font-weight: 600; font-size: .9rem; }
+.lobby-filter button.on { background: rgba(232,194,106,.18); color: var(--gold); }
+.lobby-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.lobby-row {
+  width: 100%; display: grid; grid-template-columns: 1.2em minmax(0, 1.4fr) minmax(0, 1fr) 4em 5.5em 1em; gap: 10px; align-items: center;
+  text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--panel-line); background: rgba(0,0,0,.35); color: var(--ink);
+}
+.lobby-row:hover { background: rgba(255,255,255,.08); }
+.lobby-row:focus-visible { outline: 2px solid var(--gold); }
+.lobby-row.mine { border-color: var(--gold); }
+.lr-mark { color: var(--gold); }
+.lr-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lr-game, .lr-boot { color: var(--ink-dim); font-size: .9rem; }
+.lr-seats, .lr-boot { font-variant-numeric: tabular-nums; text-align: right; }
+.lr-go { color: var(--gold); font-size: 1.3rem; text-align: right; }
+.lobby-empty { margin: 0; color: var(--ink-dim); }
+@media (max-width: 600px) { /* phones: one column, each row stacks its facts */
+  .lobby-row { grid-template-columns: 1.2em minmax(0, 1fr) auto 1em; grid-template-areas: "m n s g" ". t b g"; row-gap: 2px; }
+  .lr-mark { grid-area: m; } .lr-name { grid-area: n; } .lr-game { grid-area: t; } .lr-seats { grid-area: s; } .lr-boot { grid-area: b; } .lr-go { grid-area: g; }
+  .btn-tables { padding: .35em .6em; font-size: .85rem; }
+  .table-name { font-size: .9rem; }
+}
+.create-card { display: grid; gap: 12px; }
+.create-card label { display: grid; gap: 6px; font-size: .85rem; color: var(--ink-dim); letter-spacing: .08em; text-transform: uppercase; }
+.create-card input, .create-card select {
+  background: rgba(0,0,0,.4); border: 1px solid var(--panel-line); color: var(--ink); border-radius: 10px; padding: 10px 12px; font: inherit; user-select: text;
+  text-transform: none; letter-spacing: normal;
+}
+.create-card .row { margin-top: 4px; }
+.away-banner {
+  position: fixed; left: 50%; top: calc(58px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 70;
+  display: flex; align-items: center; gap: 12px; width: max-content; max-width: 92vw; padding: 8px 8px 8px 16px;
+  background: var(--panel); border: 1px solid var(--gold); border-radius: 999px; box-shadow: var(--shadow); animation: toast-in .25s ease-out;
+}
+.away-banner[hidden] { display: none; }
+/* Narrow screens: the banner would sit on the lobby's header or the top seats, so the page makes room under it. */
+@media (max-width: 600px) {
+  body:has(#away-banner:not([hidden])) .lobby, body:has(#away-banner:not([hidden])) .room { padding-top: 66px; }
+}
+.away-banner span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.away-banner .btn { padding: .4em 1.1em; flex: none; }
