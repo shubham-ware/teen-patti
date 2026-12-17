@@ -82,6 +82,8 @@ engine and its own screen.
   sit the player out after the hand, as at Teen Patti.
 - **Leaving mid-hand / admin kick:** the player is folded now (their turn or not); the seat frees after the hand.
 - **Result:** shown for the same 6 seconds as Teen Patti, then the next countdown.
+- **Winning cards** (asked by the user): at showdown the five cards that made each winning hand are highlighted
+  (the board cards and the winner's hole cards in it); the rest are dimmed. A fold win highlights nothing.
 - **Session summary** ("leave with profit"): the same summary event as Teen Patti when a player stands.
 
 ## How it plugs in
