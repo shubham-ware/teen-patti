@@ -1,6 +1,7 @@
 import { cardEl, setCard, chipEl, fmt } from './cards.js';
 import { flyCardBack, flyChips, confetti, banner, speed, toast } from './fx.js';
 import { sfx } from './sound.js';
+import { potLine } from './poker-pot-line.js';
 
 const SEATS = 9;
 const $ = (id) => document.getElementById(id);
@@ -346,10 +347,9 @@ export function createPokerView({ send, getMe = () => null, onScreen = () => tru
 
   function renderPot(v) {
     $('pk-pot-amt').textContent = fmt(v.pot);
-    const pots = v.pots ?? [];
     const line = $('pk-pots');
-    line.hidden = pots.length < 2;
-    line.textContent = pots.map((p, k) => `${k ? 'Side' : 'Pot'} ${fmt(p.amount)}`).join(' · ');
+    line.textContent = potLine(v.pots ?? []);
+    line.hidden = !line.textContent;
     $('pk-blinds').textContent = `Blinds ${fmt(v.settings.smallBlind)}/${fmt(v.settings.bigBlind)}`;
   }
 
