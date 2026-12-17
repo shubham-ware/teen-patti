@@ -2,16 +2,11 @@ import { cardEl, setCard, chipEl, fmt } from './cards.js';
 import { flyCardBack, flyChips, confetti, banner, speed, toast } from './fx.js';
 import { sfx } from './sound.js';
 import { potLine } from './poker-pot-line.js';
+import { hueOf, initials, setChips, showSession } from './seat-ui.js';
 
 const SEATS = 9;
 const $ = (id) => document.getElementById(id);
 const BIG_HANDS = new Set(['Royal flush', 'Straight flush', 'Four of a kind']);
-
-const hueOf = (s) => [...String(s)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
-const initials = (name) => {
-  const parts = String(name).trim().split(/\s+/);
-  return (parts.length > 1 ? parts[0][0] + parts[1][0] : String(name).slice(0, 2)).toUpperCase();
-};
 
 /**
  * The poker table screen (#poker-room). Same felt, seats, cards, chips and timer ring as the Teen Patti
@@ -172,25 +167,6 @@ export function createPokerView({ send, getMe = () => null, onScreen = () => tru
   }
   new ResizeObserver(layout).observe(area.parentElement);
 
-  /** Balance text that counts up when someone wins chips. */
-  function setChips(el, value, animate) {
-    const prev = Number(el.dataset.v);
-    el.dataset.v = value;
-    cancelAnimationFrame(el.raf);
-    clearTimeout(el.wait);
-    if (!animate || !(value > prev)) { el.textContent = fmt(value); return; }
-    el.textContent = fmt(prev);
-    el.wait = setTimeout(() => {
-      const t0 = performance.now();
-      const dur = speed(900);
-      const step = (t) => {
-        const k = Math.min(1, (t - t0) / dur);
-        el.textContent = fmt(Math.round(prev + (value - prev) * k));
-        if (k < 1) el.raf = requestAnimationFrame(step);
-      };
-      el.raf = requestAnimationFrame(step);
-    }, speed(1500));
-  }
 
   const avatarOf = (i) => seatEls[i]?.querySelector('.avatar');
   const nameOf = (i) => view?.seats[i]?.name ?? 'Someone';
@@ -226,14 +202,21 @@ export function createPokerView({ send, getMe = () => null, onScreen = () => tru
     el.classList.toggle('dim', hl.on && !!card && !win);
   };
 
+  /** Is this screen showing the table the page is on? Timers that fire later check it, so nothing lands on another screen. */
+  const live = () => onScreen();
+  /** For a timer started now: still the same table, still on screen? */
+  const stillAt = (tableId) => () => live() && view?.tableId === tableId;
+
   // ---------- render ----------
   function render(v) {
     const seatChanged = view?.me.seat !== v.me.seat;
     view = v;
     receivedAt = performance.now();
     if (seatChanged) layout();
-    $('table-name').textContent = v.tableName ?? '';
-    $('hand-no').textContent = v.handNumber ? `Hand #${v.handNumber}` : '';
+    if (live()) { // the top bar is shared with the lobby and the Teen Patti screen
+      $('table-name').textContent = v.tableName ?? '';
+      $('hand-no').textContent = v.handNumber ? `Hand #${v.handNumber}` : '';
+    }
     const dealing = performance.now() < dealingUntil;
     const winners = winnersOf(v);
     const hl = highlightsOf(v, winners);
@@ -375,7 +358,11 @@ export function createPokerView({ send, getMe = () => null, onScreen = () => tru
     b.className = `btn act ${cls}`;
     b.innerHTML = '<span></span>';
     b.querySelector('span').textContent = label;
-    if (sub) b.insertAdjacentHTML('beforeend', `<small>${sub}</small>`);
+    if (sub) {
+      const small = document.createElement('small');
+      small.textContent = sub;
+      b.appendChild(small);
+    }
     b.disabled = !enabled;
     b.addEventListener('click', onClick);
     return b;
@@ -434,7 +421,7 @@ export function createPokerView({ send, getMe = () => null, onScreen = () => tru
     actionBar.appendChild(pri);
   }
 
-  /** Presets (Min, ½ pot, Pot, All-in), an amount box clamped to [min, max] and the "Raise to N" button. */
+  /** Presets (Min, ½ pot, Pot, All-in), an amount box clamped to [min, max] and the "Bet N" / "Raise to N" button. */
   function raiseControl(v, a) {
     const { min, max } = a.raise;
     const clamp = (x) => Math.max(min, Math.min(max, Math.floor(Number(x) || 0)));
@@ -450,7 +437,7 @@ export function createPokerView({ send, getMe = () => null, onScreen = () => tru
     input.max = String(max);
     input.step = '1';
     input.value = String(min);
-    input.setAttribute('aria-label', 'Raise to');
+    input.setAttribute('aria-label', v.currentBet === 0 ? 'Bet' : 'Raise to');
     const go = btn('', '', 'btn-blue pk-go', () => act('raise', amount));
     const presets = [['Min', min], ['½ pot', potRaise(0.5)], ['Pot', potRaise(1)], ['All-in', max]].map(([label, value]) => {
       const b = document.createElement('button');
@@ -463,7 +450,8 @@ export function createPokerView({ send, getMe = () => null, onScreen = () => tru
     });
     function set(x) {
       amount = clamp(x);
-      go.querySelector('span').textContent = amount === max ? `All-in ${fmt(max)}` : `Raise to ${fmt(amount)}`;
+      // Nothing bet on this street yet: it is a bet, not a raise.
+      go.querySelector('span').textContent = amount === max ? `All-in ${fmt(max)}` : v.currentBet === 0 ? `Bet ${fmt(amount)}` : `Raise to ${fmt(amount)}`;
       for (const b of presets) {
         const on = Number(b.dataset.v) === amount;
         b.classList.toggle('on', on);
@@ -479,7 +467,7 @@ export function createPokerView({ send, getMe = () => null, onScreen = () => tru
   }
 
   function updateStatus() {
-    if (!view) return;
+    if (!view || !live()) return; // no turn ticks from a table you have left
     const v = view;
     let text = '';
     if (v.phase === 'waiting' && v.paused) {
@@ -509,32 +497,6 @@ export function createPokerView({ send, getMe = () => null, onScreen = () => tru
   }
   setInterval(updateStatus, 250);
 
-  /** The card you get when you leave your seat (the same card as at Teen Patti). */
-  function showSession(e) {
-    const signed = (n) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${fmt(Math.abs(n))}`;
-    const net = $('session-net');
-    net.textContent = e.net > 0 ? `You left ${fmt(e.net)} up` : e.net < 0 ? `You left ${fmt(-e.net)} down` : 'You left even';
-    net.className = `session-net ${e.net > 0 ? 'up' : e.net < 0 ? 'down' : ''}`;
-    const rows = [
-      ['Chips when you sat down', fmt(e.startChips)],
-      ['Rebuys (admin top-ups)', e.topUps ? `+${fmt(e.topUps)}` : 'none'],
-      ['Chips when you left', fmt(e.endChips)],
-      ['Won or lost at the table', signed(e.net)],
-      ['Hands played', `${e.hands}`],
-      ['Hands won', e.hands ? `${e.wins} (${Math.round((100 * e.wins) / e.hands)}%)` : '0'],
-      ['Time at the table', e.minutes < 1 ? 'under a minute' : `${e.minutes} min`],
-    ];
-    const list = $('session-list');
-    list.innerHTML = '';
-    for (const [k, val] of rows) {
-      const dt = document.createElement('dt');
-      dt.textContent = k;
-      const dd = document.createElement('dd');
-      dd.textContent = val;
-      list.append(dt, dd);
-    }
-    $('session-modal').hidden = false; // the Teen Patti screen wires its Close button
-  }
 
   // ---------- events → animations ----------
   function chipsTo(seat, amount, count) {
@@ -552,6 +514,7 @@ export function createPokerView({ send, getMe = () => null, onScreen = () => tru
       case 'deal': {
         const per = 110;
         const total = e.order.length * 2 * per + 450;
+        const here = stillAt(view.tableId);
         dealingUntil = performance.now() + speed(total);
         e.order.forEach((seat, idx) => {
           for (let r = 0; r < 2; r++) {
@@ -560,10 +523,10 @@ export function createPokerView({ send, getMe = () => null, onScreen = () => tru
             const spot = spotEls[seat];
             const to = seat === view.me.seat ? myCardsEl.parentElement : spot.hidden ? avatarOf(seat) : spot.querySelector('.spot-cards');
             flyCardBack(boardEl, to, { delay, duration: 420 });
-            setTimeout(() => sfx.deal(), speed(delay + 300));
+            setTimeout(() => { if (here()) sfx.deal(); }, speed(delay + 300));
           }
         });
-        setTimeout(() => { dealingUntil = 0; if (view) render(view); }, speed(total));
+        setTimeout(() => { dealingUntil = 0; if (here()) render(view); }, speed(total));
         break;
       }
       case 'blind':
@@ -587,14 +550,16 @@ export function createPokerView({ send, getMe = () => null, onScreen = () => tru
         const who = e.winners.length === 1
           ? `${e.winners[0].name} wins ${fmt(total)}`
           : e.winners.map((w) => `${w.name} +${fmt(w.amount)}`).join(' · ');
+        const here = stillAt(view.tableId);
         setTimeout(() => {
+          if (!here()) return; // left the table since: no banner, chips or sound over another screen
           e.winners.forEach((w, k) => {
             const count = Math.max(6, Math.min(14, 4 + Math.round(Math.log2(w.amount / (view.settings.bigBlind || 1)))));
             flyChips($('pk-pot'), avatarOf(w.seat), w.amount, { count, delay: k * 150, duration: 700 });
           });
           if (big) { confetti(); sfx.bigWin(); } else if (iWon) sfx.win(); else sfx.chips();
           banner(e.reason === 'fold' ? 'Everyone folded' : `${e.handName}!`, who);
-          if (!iWon && view.me.inHand && e.reason !== 'fold') setTimeout(() => sfx.lose(), 500);
+          if (!iWon && view.me.inHand && e.reason !== 'fold') setTimeout(() => { if (here()) sfx.lose(); }, 500);
         }, speed(e.reason === 'fold' ? 300 : 900));
         break;
       }

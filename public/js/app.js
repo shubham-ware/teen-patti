@@ -42,7 +42,8 @@ const showLevels = () => store.get('tp-dealer-levels') === '1';
 // A seat or side-bet tap counts only once the screen shows the table the page is on (see openRoute).
 const onScreen = () => route.view === 'table' && route.tableId === tableOnScreen;
 const table = createTableView({ send, getMe: () => me, images, showLevels, onScreen });
-const poker = createPokerView({ send, getMe: () => me, onScreen });
+// The poker screen counts as on screen only while it is the screen showing (not behind the lobby or a Teen Patti table).
+const poker = createPokerView({ send, getMe: () => me, onScreen: () => onScreen() && screen === poker });
 const admin = createAdmin({ send, getMe: () => me, images, getToken: () => store.get('tp-token') });
 const stats = createStats({ send });
 const lobby = createLobby({ send, getMe: () => me, onOpenTable: (path) => go(path) });
