@@ -18,8 +18,11 @@ export function createRateLimit({ limit, windowMs, now = Date.now }) {
   };
 }
 
-/** The caller's IP: behind a proxy we trust (Railway), the first X-Forwarded-For entry; else the socket's address. */
+/**
+ * The caller's IP: behind the one proxy we trust (Railway), the last X-Forwarded-For entry, the one that proxy
+ * added (entries before it are whatever the client sent); else the socket's address.
+ */
 export function clientIp(req, trustProxy) {
-  const fwd = trustProxy && String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim();
+  const fwd = trustProxy && String(req.headers['x-forwarded-for'] ?? '').split(',').pop().trim();
   return fwd || req.socket?.remoteAddress || 'unknown';
 }

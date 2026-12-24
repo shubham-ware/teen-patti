@@ -74,3 +74,39 @@ test('an old database gains the new columns and keeps its rows', () => {
   assert.equal(db.getSessionUser('tok').id, u.id, 'last_used backfilled from created_at');
   db.close();
 });
+
+test('a Google account that deleted its account starts again with 0 chips and no refill for 24 h', () => {
+  let clock = 1_800_000_000_000;
+  const db = openDb(':memory:', { now: () => clock });
+  const first = db.createGoogleUser('Riya', 'sub-1', 'r@x.co', 10000, false);
+  db.deleteAccount(first.id);
+  clock += 60_000;
+  const again = db.createGoogleUser('Riya2', 'sub-1', 'r@x.co', 10000, false);
+  assert.equal(again.chips, 0);
+  assert.equal(db.refill(again.id), 0, 'deleting counts as the day\'s refill');
+  clock += 24 * 60 * 60_000;
+  assert.equal(db.refill(again.id), 10000);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM deleted_subs WHERE sub_hash LIKE 'sub-1'").get().n, 0, 'only a hash is kept');
+});
+
+test('a deleted account is never refilled', () => {
+  const db = openDb(':memory:');
+  const u = db.createGoogleUser('Riya', 'sub-1', 'r@x.co', 10000, false);
+  db.deleteAccount(u.id);
+  assert.equal(db.refill(u.id), 0);
+  assert.ok(db.getUser(u.id).deletedAt > 0);
+});
+
+test('banned and deleted players are left off both leaderboards', () => {
+  const db = openDb(':memory:');
+  const a = db.createGoogleUser('Ana', 'a', 'a@x.co', 10000, false);
+  const b = db.createGoogleUser('Ben', 'b', 'b@x.co', 10000, false);
+  const c = db.createGoogleUser('Cy', 'c', 'c@x.co', 10000, false);
+  db.addChips(a.id, 5, 'tip');
+  db.addChips(b.id, 5, 'tip');
+  db.addChips(c.id, 5, 'tip');
+  db.setBanned(b.id, true);
+  db.deleteAccount(c.id);
+  assert.deepEqual(db.leaderboard().map((r) => r.id), [a.id]);
+  assert.deepEqual(db.leaderboardSince(0).map((r) => r.id), [a.id]);
+});

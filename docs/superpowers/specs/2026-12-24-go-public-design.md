@@ -82,7 +82,9 @@ dealer photo isn't ours, and nothing on the site says "play chips only".
   **Unban** clears it.
 - **Delete my account** (☰): the player confirms by typing their username. Their row is kept for the
   hand history and ledger, but the username becomes `deleted-<id>`, `google_sub`, email and sessions
-  are cleared, and chips go to 0. Not allowed while seated.
+  are cleared, and chips go to 0. Not allowed while seated, while a hand they stood up from or a side-bet is
+  still on. A hash of the Google account id is kept: signing up again with it starts at 0 chips and waits
+  24 h for a refill. Banned and deleted players are left off the leaderboards.
 - **Username check** on create: the reserved list above.
 
 ### 5. Dealer
@@ -93,8 +95,8 @@ dealer photo isn't ours, and nothing on the site says "play chips only".
 
 ### 6. Abuse limits
 
-- Per-IP limit on the `/api/google*` endpoints: 20 requests a minute. The client IP is the first
-  `X-Forwarded-For` hop only when `TRUST_PROXY=1` (set on Railway), else the socket address.
+- Per-IP limit on the `/api/google*` endpoints: 20 requests a minute. The client IP is the last
+  `X-Forwarded-For` entry (the one Railway's proxy added) only when `TRUST_PROXY=1` (set on Railway), else the socket address.
 - Per-socket event limit: at most 20 events a second; extra events are refused with
   "Slow down". Existing per-action limits (reactions, tips, lobby) stay.
 

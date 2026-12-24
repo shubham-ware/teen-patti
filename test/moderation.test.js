@@ -72,3 +72,35 @@ test('delete my account: confirm by username, not while seated; the Google accou
   assert.equal(app.db.getUser(ana.user.id).username, `deleted-${ana.user.id}`);
   assert.equal((await post('/api/google', { credential: 'test:Ana' })).body.needsAccount, true);
 });
+
+test('delete is refused while a hand you stood up from, or a side-bet of yours, is still on', async () => {
+  const { app, register, sock } = await start();
+  const boss = await sock((await register('Boss')).token);
+  const ana = await register('Ana');
+  const sa = await sock(ana.token);
+  const sb = await sock((await register('Ben')).token);
+  await call(boss, 'sit', { seat: 0 });
+  await call(sa, 'sit', { seat: 1 });
+  await call(sb, 'sit', { seat: 2 });
+  await until(() => sa.latest?.phase === 'playing');
+  await call(sa, 'stand', {});
+  const r = await call(sa, 'account:delete', { confirm: 'Ana' });
+  assert.equal(r.error, 'Wait for your hand to finish');
+  assert.equal(app.db.getUser(ana.user.id).username, 'Ana');
+});
+
+test('signing up again after deleting starts at 0 chips, with no refill on connect', async () => {
+  const { post, register, sock } = await start();
+  await register('Boss');
+  const ana = await register('Ana');
+  const sa = await sock(ana.token);
+  const gone = disconnected(sa);
+  assert.equal((await call(sa, 'account:delete', { confirm: 'Ana' })).ok, true);
+  await gone;
+  const pending = (await post('/api/google', { credential: 'test:Ana' })).body.pending;
+  const again = (await post('/api/google/create', { pending, username: 'AnaAgain' })).body;
+  assert.equal(again.user.chips, 0);
+  const s2 = await sock(again.token);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(s2.me.chips, 0);
+});

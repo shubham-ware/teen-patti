@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { HAND_NAMES } from './game/evaluate.js';
@@ -110,11 +110,14 @@ const toUser = (row) => row && {
   email: row.email ?? null,
   bannedAt: row.banned_at ?? null,
   lastRefillAt: row.last_refill_at ?? null,
+  deletedAt: row.deleted_at ?? null,
 };
 
 export const REFILL_BELOW = 10; // fewer chips than this counts as empty
 export const REFILL_TO = 10000;
 const REFILL_GAP_MS = 24 * 60 * 60_000;
+/** Deleted Google accounts are remembered only as this hash, so signing up again can't mint fresh chips. */
+const subHash = (sub) => createHash('sha256').update(`teen-patti:${sub}`).digest('hex');
 const SESSION_IDLE_MS = 30 * 24 * 60 * 60_000; // a session unused this long ends
 const SESSION_TOUCH_MS = 60 * 60_000; // last_used is written at most this often
 
@@ -165,10 +168,11 @@ export function openDb(path = 'data/teenpatti.db', { now: clock = Date.now } = {
 
   // Migration: Google sign-in, bans, refills, sessions that expire. Before any query below uses these columns.
   tx(() => {
-    for (const [col, type] of [['google_sub', 'TEXT'], ['email', 'TEXT'], ['banned_at', 'INTEGER'], ['last_refill_at', 'INTEGER']]) {
+    for (const [col, type] of [['google_sub', 'TEXT'], ['email', 'TEXT'], ['banned_at', 'INTEGER'], ['last_refill_at', 'INTEGER'], ['deleted_at', 'INTEGER']]) {
       if (!hasColumn('users', col)) sql.exec(`ALTER TABLE users ADD COLUMN ${col} ${type}`);
     }
     sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users(google_sub)');
+    sql.exec('CREATE TABLE IF NOT EXISTS deleted_subs (sub_hash TEXT PRIMARY KEY, last_refill_at INTEGER NOT NULL)');
     if (!hasColumn('sessions', 'last_used')) {
       sql.exec('ALTER TABLE sessions ADD COLUMN last_used INTEGER');
       sql.exec('UPDATE sessions SET last_used = created_at');
@@ -189,10 +193,13 @@ export function openDb(path = 'data/teenpatti.db', { now: clock = Date.now } = {
         return db.getUser(id);
       });
     },
-    createGoogleUser(username, sub, email, chips, isAdmin) {
+    /** A Google account that deleted an account before starts with 0 chips and that account's refill clock. */
+    createGoogleUser(username, sub, email, startingChips, isAdmin) {
       return tx(() => {
-        const r = q(`INSERT INTO users (username, username_lc, pin_hash, pin_salt, chips, is_admin, created_at, google_sub, email)
-          VALUES (?, ?, '', '', ?, ?, ?, ?, ?)`).run(username, username.toLowerCase(), chips, isAdmin ? 1 : 0, now(), sub, email);
+        const prior = q('SELECT last_refill_at FROM deleted_subs WHERE sub_hash = ?').get(subHash(sub));
+        const chips = prior ? 0 : startingChips;
+        const r = q(`INSERT INTO users (username, username_lc, pin_hash, pin_salt, chips, is_admin, created_at, google_sub, email, last_refill_at)
+          VALUES (?, ?, '', '', ?, ?, ?, ?, ?, ?)`).run(username, username.toLowerCase(), chips, isAdmin ? 1 : 0, now(), sub, email, prior?.last_refill_at ?? null);
         const id = Number(r.lastInsertRowid);
         q('INSERT INTO ledger (user_id, delta, reason, at) VALUES (?, ?, ?, ?)').run(id, chips, 'signup', now());
         return db.getUser(id);
@@ -204,7 +211,7 @@ export function openDb(path = 'data/teenpatti.db', { now: clock = Date.now } = {
     refill(userId) {
       return tx(() => {
         const u = db.getUser(userId);
-        if (!u || u.bannedAt || u.chips >= REFILL_BELOW) return 0;
+        if (!u || u.bannedAt || u.deletedAt || u.chips >= REFILL_BELOW) return 0;
         if (u.lastRefillAt != null && now() - u.lastRefillAt < REFILL_GAP_MS) return 0;
         const add = REFILL_TO - u.chips;
         q('UPDATE users SET chips = chips + ?, last_refill_at = ? WHERE id = ?').run(add, now(), userId);
@@ -219,8 +226,13 @@ export function openDb(path = 'data/teenpatti.db', { now: clock = Date.now } = {
         const u = db.getUser(userId);
         if (!u) throw new Error('No such player');
         const name = `deleted-${u.id}`;
-        q(`UPDATE users SET username = ?, username_lc = ?, google_sub = NULL, email = NULL, chips = 0, is_admin = 0, pin_hash = '', pin_salt = ''
-          WHERE id = ?`).run(name, name, u.id);
+        // Deleting counts as the day's refill: a new account from this Google account waits 24 h for chips.
+        if (u.googleSub) {
+          q(`INSERT INTO deleted_subs (sub_hash, last_refill_at) VALUES (?, ?)
+            ON CONFLICT(sub_hash) DO UPDATE SET last_refill_at = excluded.last_refill_at`).run(subHash(u.googleSub), now());
+        }
+        q(`UPDATE users SET username = ?, username_lc = ?, google_sub = NULL, email = NULL, chips = 0, is_admin = 0, pin_hash = '', pin_salt = '',
+          deleted_at = ? WHERE id = ?`).run(name, name, now(), u.id);
         if (u.chips) q('INSERT INTO ledger (user_id, delta, reason, at) VALUES (?, ?, ?, ?)').run(u.id, -u.chips, 'deleted', now());
         q('DELETE FROM sessions WHERE user_id = ?').run(u.id);
       });
@@ -265,7 +277,7 @@ export function openDb(path = 'data/teenpatti.db', { now: clock = Date.now } = {
     },
     maxHandId: () => q('SELECT COALESCE(MAX(id), 0) AS m FROM hands').get().m,
     leaderboard: () => q(`SELECT id, username, chips, hands_won, hands_played, biggest_pot FROM users
-      ORDER BY chips DESC, username_lc`).all().map((r) => ({
+      WHERE banned_at IS NULL AND deleted_at IS NULL ORDER BY chips DESC, username_lc`).all().map((r) => ({
         id: r.id, username: r.username, chips: r.chips, handsWon: r.hands_won, handsPlayed: r.hands_played, biggestPot: r.biggest_pot,
       })),
     /** Leaderboard for hands since `since` (ms): net chips won at the table, from side-bets and after tips, hands, wins, best pot won. */
@@ -276,7 +288,7 @@ export function openDb(path = 'data/teenpatti.db', { now: clock = Date.now } = {
           SUM(l.reason = 'hand' AND ${WON}) AS won,
           COALESCE(MAX(CASE WHEN l.reason = 'hand' AND ${WON} THEN h.pot END), 0) AS best
         FROM ledger l JOIN users u ON u.id = l.user_id LEFT JOIN hands h ON h.id = l.hand_id
-        WHERE l.at >= ? AND l.reason IN ('hand', 'sidebet', 'tip')
+        WHERE l.at >= ? AND l.reason IN ('hand', 'sidebet', 'tip') AND u.banned_at IS NULL AND u.deleted_at IS NULL
         GROUP BY u.id`).all(since).map((r) => ({
         id: r.id, username: r.username, chips: r.chips, net: r.net, handsPlayed: r.played, handsWon: r.won, biggestPot: r.best,
       }));

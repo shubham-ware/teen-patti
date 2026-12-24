@@ -813,6 +813,8 @@ export async function createApp({
       const u = db.getUser(id);
       if (String(confirm ?? '').trim().toLowerCase() !== u.username.toLowerCase()) throw new Error('Type your username to confirm');
       if (registry.seatedTableOf(id)) throw new Error('Stand up first');
+      // Stood up mid-hand, or a side-bet still open: that hand would still move their chips.
+      if (hasAnySeat(id) || registry.sideBetTableOf(id)) throw new Error('Wait for your hand to finish');
       if (hasUnsavedHand(id)) throw new Error('Your last hand is still being saved — try again in a moment');
       db.deleteAccount(id);
       broadcastLeaderboard();

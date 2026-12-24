@@ -15,7 +15,7 @@ test('the 21st hit in a window is refused; a new window allows again', () => {
 
 test('clientIp trusts X-Forwarded-For only when told to', () => {
   const req = { headers: { 'x-forwarded-for': '1.2.3.4, 10.0.0.1' }, socket: { remoteAddress: '10.0.0.9' } };
-  assert.equal(clientIp(req, true), '1.2.3.4');
+  assert.equal(clientIp(req, true), '10.0.0.1', 'the entry our proxy added, not one the client wrote');
   assert.equal(clientIp(req, false), '10.0.0.9');
   assert.equal(clientIp({ headers: {}, socket: { remoteAddress: '10.0.0.9' } }, true), '10.0.0.9');
 });
@@ -36,6 +36,15 @@ test('behind a trusted proxy each forwarded IP has its own limit', async () => {
   for (let i = 0; i < 20; i++) await send('1.1.1.1');
   assert.equal((await send('1.1.1.1')).status, 429);
   assert.notEqual((await send('2.2.2.2')).status, 429);
+});
+
+test('rotating a made-up leftmost X-Forwarded-For entry does not get around the limit', async () => {
+  const { base } = await start({ trustProxy: true });
+  const send = (i) => fetch(`${base}/api/google`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': `6.6.6.${i}, 9.9.9.9` }, body: '{}',
+  });
+  for (let i = 0; i < 20; i++) await send(i);
+  assert.equal((await send(99)).status, 429);
 });
 
 test('a socket sending more than 100 events in 5 seconds is told to slow down', async () => {
