@@ -50,7 +50,7 @@ test('loads the main table and creates others with the admin defaults', () => {
   assert.deepEqual(reg.list().map((r) => [r.id, r.name, r.modeId, r.boot, r.main]), [[1, 'Main table', 'classic', 10, true], [id, 'Friday', 'ak47', 100, false]]);
   assert.deepEqual(reg.get(id).settings, { boot: 100, chaalLimitX: 64, potLimitX: 1024, turnSeconds: 20, dealerShiftHands: 10, dealerLevelTips: 100 });
   assert.deepEqual(reg.list()[1], {
-    id, name: 'Friday', game: 'teenpatti', modeId: 'ak47', modeName: 'AK47', seated: 0, maxSeats: 10, boot: 100, createdBy: u1, main: false,
+    id, name: 'Friday', game: 'teenpatti', modeId: 'ak47', modeName: 'AK47', seated: 0, maxSeats: 10, boot: 100, createdBy: u1, main: false, private: false,
   });
   assert.deepEqual(reg.ids(), [1, id]);
   assert.equal(reg.name(id), 'Friday');
@@ -388,7 +388,7 @@ test('a saved poker table is reloaded as a poker table', () => {
   assert.equal(r.get(1).game, 'teenpatti');
   assert.deepEqual(r.list().find((x) => x.id === id), {
     id, name: 'Hold', game: 'poker', modeId: 'holdem', modeName: "Hold'em", seated: 0, maxSeats: 9,
-    smallBlind: 250, bigBlind: 500, createdBy: owner, main: false,
+    smallBlind: 250, bigBlind: 500, createdBy: owner, main: false, private: false,
   });
   assert.throws(() => r.create({ name: 'Again', createdBy: owner }), /You already have a table open: Hold/);
   r.destroy();
@@ -429,4 +429,23 @@ test('poker tables: no dealer desk or modes; Teen Patti-only changes skip or ref
   for (let i = 0; i < 9; i++) reg.create({ game: 'poker', name: `P${i}`, createdBy: null });
   for (let i = 0; i < 10; i++) reg.create({ name: `T${i}`, createdBy: null });
   assert.throws(() => reg.create({ game: 'poker', name: 'One more', createdBy: null }), /too many tables/);
+});
+
+test('a private table keeps its invite across a restart; VIP creators may hold two', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'tp-priv-')), 'tp.db');
+  const fdb = openDb(path);
+  const owner = fdb.createUser('a', 'h', 's', 10000, false).id;
+  let r = new TableRegistry({ db: fdb, clock });
+  const pub = r.create({ name: 'Open', createdBy: owner, maxOwn: 2 });
+  const id = r.create({ name: 'Hideout', createdBy: owner, invite: 'abcd1234', maxOwn: 2 });
+  assert.throws(() => r.create({ name: 'Third', createdBy: owner, maxOwn: 2 }), /You already have 2 tables open/);
+  assert.equal(r.list().find((t) => t.id === id).private, true);
+  assert.equal(r.privacyOf(pub), null);
+  r.destroy();
+  fdb.close();
+  const again = openDb(path);
+  r = new TableRegistry({ db: again, clock });
+  assert.deepEqual(r.privacyOf(id), { invite: 'abcd1234', createdBy: owner });
+  r.destroy();
+  again.close();
 });

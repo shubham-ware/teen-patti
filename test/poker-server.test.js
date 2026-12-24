@@ -34,7 +34,7 @@ test('create a poker table: it is listed with game, blinds and 9 seats', async (
   const row = lobby.tables.find((t) => t.id === r.tableId);
   assert.deepEqual(row, {
     id: r.tableId, name: 'Hold', game: 'poker', modeId: 'holdem', modeName: "Hold'em", seated: 0, maxSeats: 9,
-    smallBlind: 50, bigBlind: 100, createdBy: a.me.id, main: false,
+    smallBlind: 50, bigBlind: 100, createdBy: a.me.id, main: false, private: false,
   });
   assert.equal(lobby.tables.find((t) => t.id === 1).game, 'teenpatti');
   assert.ok(app.tables.get(r.tableId) instanceof PokerTable);

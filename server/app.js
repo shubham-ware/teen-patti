@@ -56,6 +56,7 @@ const REACT_GAP_MS = 1000; // per user: at most one reaction a second
 const isPoker = (table) => table.game === 'poker';
 /** The view of the table this user may see, by game. */
 const viewFor = (table, userId) => (isPoker(table) ? buildPokerView(table, userId) : buildView(table, userId));
+const INVITE_BYTES = 6; // 8 base64url characters
 /** Teen-Patti-only actions: refused before any Teen-Patti-only part of the table is touched. */
 const teenPattiOnly = (table) => {
   if (isPoker(table)) throw new Error(NOT_AT_POKER);
@@ -280,7 +281,12 @@ export async function createApp({
     req.on('error', reject);
   });
   /** A player's look or items changed: their `me`, and their seat wherever they sit (see lookChanged below). */
-  let lookChanged = (userId) => sendMe(userId);
+  const lookChanged = (userId) => {
+    lookCache.delete(userId);
+    sendMe(userId);
+    const t = registry.seatedTableOf(userId);
+    if (t) broadcastState(t.id);
+  };
   async function razorpayWebhook(req, res) {
     if (!webhookLimit.hit('razorpay')) { req.resume(); return json(res, 429, { error: 'Slow down' }); }
     let raw;
@@ -455,8 +461,29 @@ export async function createApp({
   };
   const meFor = (id) => {
     const u = db.getUser(id);
-    return u && { ...publicUser(u), chips: liveChips(u), tableId: registry.seatedTableOf(id)?.id ?? null };
+    const vipUntil = db.vipUntil(id);
+    return u && {
+      ...publicUser(u), chips: liveChips(u), tableId: registry.seatedTableOf(id)?.id ?? null,
+      look: db.getLook(id), vip: (vipUntil ?? 0) > now(), vipUntil,
+    };
   };
+  // ---------- looks: what others see of a player (card back, badge, VIP star); never read by the game ----------
+  const lookCache = new Map(); // userId -> { cardBack, avatar, vip, vipUntil }
+  const seatLook = (userId) => {
+    let l = lookCache.get(userId);
+    if (!l) {
+      const { cardBack, avatar } = db.getLook(userId);
+      l = { cardBack, avatar, vipUntil: db.vipUntil(userId) ?? 0 };
+      lookCache.set(userId, l);
+    }
+    return { cardBack: l.cardBack, avatar: l.avatar, vip: l.vipUntil > now() };
+  };
+  /** The table as this viewer may see it, with each seated player's look. */
+  const stateFor = (table, viewerId) => {
+    const v = viewFor(table, viewerId);
+    return { ...v, seats: v.seats.map((s) => (s ? { ...s, look: seatLook(s.userId) } : s)) };
+  };
+  const lobbyRowsFor = (rows, userId) => rows.filter((r) => !r.private || r.createdBy === userId);
   const sendMe = (userId) => {
     if (online.has(userId)) io.to(`user:${userId}`).emit('me', meFor(userId));
   };
@@ -528,7 +555,7 @@ export async function createApp({
     const views = new Map(); // userId -> view: two tabs of one player share it
     for (const s of watchers.get(tableId) ?? []) {
       const uid = s.data.userId;
-      if (!views.has(uid)) views.set(uid, viewFor(table, uid));
+      if (!views.has(uid)) views.set(uid, stateFor(table, uid));
       s.emit('state', views.get(uid));
     }
     const seated = table.seatedUserIds();
@@ -586,7 +613,11 @@ export async function createApp({
       if (json === lobbyJson) return;
       lobbyJson = json;
       lobbySentAt = Date.now();
-      io.to('lobby').emit('lobby', rows);
+      if (!rows.some((r) => r.private)) return io.to('lobby').emit('lobby', rows);
+      for (const s of io.sockets.adapter.rooms.get('lobby') ?? []) { // a private table shows only to its creator
+        const sock = io.sockets.sockets.get(s);
+        if (sock) sock.emit('lobby', lobbyRowsFor(rows, sock.data.userId));
+      }
     }, Math.max(0, lobbySentAt + LOBBY_GAP_MS - Date.now()));
   });
   // Hands whose result couldn't be written: each such table stays paused until an admin's Resume saves it.
@@ -730,28 +761,38 @@ export async function createApp({
       return t;
     };
 
-    on('table:open', ({ tableId }) => {
+    on('table:open', ({ tableId, invite }) => {
       const tid = Number(tableId);
       const table = registry.get(tid);
       if (!table) throw new Error('That table has closed');
+      // A private table: the same answer as a closed one, so ids can't be probed.
+      const priv = registry.privacyOf(tid);
+      const mine = priv?.createdBy === id;
+      if (priv && !mine && invite !== priv.invite && registry.seatedTableOf(id) !== table && !db.getUser(id)?.isAdmin) {
+        throw new Error('That table has closed');
+      }
       unwatch();
       socket.leave('lobby');
       socket.join(`table:${tid}`);
       socket.data.tableId = tid;
       if (!watchers.has(tid)) watchers.set(tid, new Set());
       watchers.get(tid).add(socket);
-      socket.emit('state', viewFor(table, id));
+      socket.emit('state', stateFor(table, id));
+      if (mine) return { invite: priv.invite };
     });
     on('lobby:open', () => {
       unwatch();
       socket.join('lobby');
       const modes = db.getEnabledModes().map((mid) => ({ id: mid, name: modeById(mid).name }));
-      return { tables: registry.list(), modes };
+      return { tables: lobbyRowsFor(registry.list(), id), modes };
     });
-    on('table:create', ({ game, name, modeId, boot }) => {
+    on('table:create', ({ game, name, modeId, boot, private: priv }) => {
       // It would deal hands while every other table is paused for the restart.
       if (draining) throw new Error('Server restarting — try again in a minute');
-      return { tableId: registry.create({ game, name, modeId, boot, createdBy: id }) };
+      const vip = isVip(id);
+      if (priv && !vip) throw new Error('Private tables are for VIP members');
+      const invite = priv ? randomBytes(INVITE_BYTES).toString('base64url') : null;
+      return { tableId: registry.create({ game, name, modeId, boot, createdBy: id, invite, maxOwn: vip ? 2 : 1 }) };
     });
 
     on('sit', ({ seat, tableId }) => {

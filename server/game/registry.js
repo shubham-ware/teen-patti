@@ -51,10 +51,17 @@ export class TableRegistry extends EventEmitter {
   ownModes(id) { return [...this._entry(id).own]; }
 
   ids() { return [...this.entries.keys()]; }
+  /** A private table's invite code and creator; null for a public or missing table. */
+  privacyOf(id) {
+    const e = this.entries.get(id);
+    return e?.invite ? { invite: e.invite, createdBy: e.createdBy } : null;
+  }
 
   list() {
-    return [...this.entries.values()].map(({ table, createdBy }) => {
-      const row = { id: table.id, name: table.name, seated: table.seats.filter((s) => s && !s.leaving).length, createdBy, main: table.id === MAIN_TABLE_ID };
+    return [...this.entries.values()].map(({ table, createdBy, invite }) => {
+      const row = {
+        id: table.id, name: table.name, seated: table.seats.filter((s) => s && !s.leaving).length, createdBy, main: table.id === MAIN_TABLE_ID, private: !!invite,
+      };
       if (isPoker(table)) {
         const { bigBlind } = table.settings;
         return { ...row, game: 'poker', modeId: 'holdem', modeName: "Hold'em", maxSeats: POKER_SEATS, smallBlind: Math.floor(bigBlind / 2), bigBlind };
@@ -109,7 +116,8 @@ export class TableRegistry extends EventEmitter {
   // ---------- create / close ----------
 
   /** `boot` is the big blind for poker; poker has no modes, so `modeId` is ignored there. */
-  create({ game = 'teenpatti', name, modeId = 'classic', boot = 10, createdBy }) {
+  /** invite: a private table's code (null: public). maxOwn: how many open tables the creator may have (VIPs: 2). */
+  create({ game = 'teenpatti', name, modeId = 'classic', boot = 10, createdBy, invite = null, maxOwn = 1 }) {
     if (!GAMES.includes(game)) throw new Error('Unknown game');
     const poker = game === 'poker';
     const n = typeof name === 'string' ? name.trim() : '';
@@ -118,8 +126,10 @@ export class TableRegistry extends EventEmitter {
     const global = this.db.getEnabledModes();
     if (!poker && !global.includes(modeId)) throw new Error('That mode is not available');
     if (createdBy != null) {
-      const mine = [...this.entries.values()].find((e) => e.createdBy === createdBy);
-      if (mine) throw new Error(`You already have a table open: ${mine.table.name}`);
+      const mine = [...this.entries.values()].filter((e) => e.createdBy === createdBy);
+      if (mine.length >= maxOwn) {
+        throw new Error(maxOwn === 1 ? `You already have a table open: ${mine[0].table.name}` : `You already have ${mine.length} tables open`);
+      }
     }
     if (this.entries.size >= MAX_TABLES) throw new Error('There are too many tables open — join one of them');
     const defaults = this.db.getSettings();
@@ -130,6 +140,7 @@ export class TableRegistry extends EventEmitter {
       settings: { bigBlind: boot, turnSeconds: defaults.turnSeconds },
       modeId: 'holdem',
       enabledModes: [],
+      invite,
     } : {
       game,
       name: n,
@@ -137,6 +148,7 @@ export class TableRegistry extends EventEmitter {
       settings: { ...pick(defaults, TABLE_KEYS), boot },
       modeId,
       enabledModes: global, // a new table starts with the whole global list
+      invite,
     });
     this._load(row);
     this.emit('created', row.id);
@@ -247,7 +259,7 @@ export class TableRegistry extends EventEmitter {
     table.id = row.id;
     table.name = row.name;
     // idleSince: when the table was last left with nobody playing at it (null: in use). See _trackIdle.
-    const e = { table, desk, own, createdBy: row.createdBy, idleSince: this.clock.now(), closing: false, closed: false };
+    const e = { table, desk, own, createdBy: row.createdBy, invite: row.invite ?? null, idleSince: this.clock.now(), closing: false, closed: false };
     this.entries.set(row.id, e);
     return e;
   }

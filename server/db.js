@@ -143,6 +143,7 @@ const toTable = (row) => {
     modeId: row.mode,
     enabledModes: Array.isArray(modes) ? modes : ALL_MODES,
     dealerShift: shift && typeof shift === 'object' ? shift : null,
+    invite: row.invite ?? null,
   };
 };
 
@@ -192,6 +193,7 @@ export function openDb(path = 'data/teenpatti.db', { now: clock = Date.now } = {
     sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS entitlements_live ON entitlements(user_id, item) WHERE revoked_at IS NULL');
     sql.exec('CREATE TABLE IF NOT EXISTS webhook_events (event_id TEXT PRIMARY KEY, received_at INTEGER NOT NULL)');
     sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_vip_sub ON users(vip_sub_id)');
+    if (!hasColumn('tables', 'invite')) sql.exec('ALTER TABLE tables ADD COLUMN invite TEXT'); // VIP private tables: null = public
     if (!hasColumn('sessions', 'last_used')) {
       sql.exec('ALTER TABLE sessions ADD COLUMN last_used INTEGER');
       sql.exec('UPDATE sessions SET last_used = created_at');
@@ -443,9 +445,9 @@ export function openDb(path = 'data/teenpatti.db', { now: clock = Date.now } = {
       };
     },
     listTables: () => q('SELECT * FROM tables WHERE closed_at IS NULL ORDER BY id').all().map(toTable),
-    createTable({ game = 'teenpatti', name, createdBy, settings, modeId, enabledModes }) {
-      const r = q(`INSERT INTO tables (name, game, created_by, created_at, settings_json, mode, enabled_modes_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?)`).run(name, game, createdBy ?? null, now(), JSON.stringify(settings), modeId, JSON.stringify(enabledModes));
+    createTable({ game = 'teenpatti', name, createdBy, settings, modeId, enabledModes, invite = null }) {
+      const r = q(`INSERT INTO tables (name, game, created_by, created_at, settings_json, mode, enabled_modes_json, invite)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(name, game, createdBy ?? null, now(), JSON.stringify(settings), modeId, JSON.stringify(enabledModes), invite);
       return toTable(q('SELECT * FROM tables WHERE id = ?').get(Number(r.lastInsertRowid)));
     },
     /** Only the keys given change. */
