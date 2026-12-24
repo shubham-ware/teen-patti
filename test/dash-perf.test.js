@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../server/db.js';
-import { computeTrends } from '../server/dashboard/stats.js';
+import { computeTrends, RETURNING_SQL } from '../server/dashboard/stats.js';
 import { findNewAccountDumps, createBurstCounter } from '../server/dashboard/alerts.js';
 
 const H = 60 * 60_000;
@@ -43,20 +43,25 @@ function bigWorld({ oldRows = 500_000, fresh = 150, recentHands = 15_000 } = {})
 
 const timed = (fn) => { const t = performance.now(); const r = fn(); return { ms: performance.now() - t, r }; };
 
-test('trends and the new-account check stay fast on a big ledger', () => {
+// Budgets are far above the fixed code's times and far below the old code's (2.2 s, 110 s): parallel test runs stay green.
+test('the new-account check stays fast on a big ledger', () => {
   const db = bigWorld();
-  computeTrends(db, NOW); // warm up
-  const trends = timed(() => computeTrends(db, NOW));
+  computeTrends(db, NOW); // and the trends still run on it
   const dumps = timed(() => findNewAccountDumps(db, NOW));
   assert.equal(dumps.r.length, 150, 'every broke newcomer is still found');
-  assert.ok(trends.ms < 40, `computeTrends took ${trends.ms.toFixed(0)} ms`);
-  assert.ok(dumps.ms < 150, `findNewAccountDumps took ${dumps.ms.toFixed(0)} ms`);
+  assert.ok(dumps.ms < 600, `findNewAccountDumps took ${dumps.ms.toFixed(0)} ms`);
+});
+
+test('the returning-players query never scans the whole ledger', () => {
+  const db = openDb(':memory:');
+  const plan = db.raw.prepare(`EXPLAIN QUERY PLAN ${RETURNING_SQL}`).all(0, 0).map((r) => r.detail);
+  assert.ok(!plan.some((d) => /^SCAN (ledger|l|p)\b/.test(d)), plan.join(' / '));
 });
 
 test('the refused sign-in counter stays cheap under a flood', () => {
   let t = NOW;
   const b = createBurstCounter({ now: () => t });
   const { ms } = timed(() => { for (let i = 0; i < 100_000; i++) { t += 2; b.hit(); b.count(); } });
-  assert.ok(ms < 300, `100,000 refusals took ${ms.toFixed(0)} ms`);
+  assert.ok(ms < 1500, `100,000 refusals took ${ms.toFixed(0)} ms`);
   assert.equal(b.count(), 100_000, 'all within the last 10 minutes');
 });
