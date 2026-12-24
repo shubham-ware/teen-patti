@@ -10,6 +10,7 @@ import { toast, speed } from './fx.js';
 import { createDealerImages } from './dealer-img.js';
 import { parseRoute, tablePath } from './route.js';
 import { createLobby } from './lobby.js';
+import { createDashboard } from './dashboard.js';
 import { sfx, unlock, isMuted, setMuted } from './sound.js';
 
 const $ = (id) => document.getElementById(id);
@@ -47,8 +48,9 @@ const poker = createPokerView({ send, getMe: () => me, onScreen: () => onScreen(
 const admin = createAdmin({ send, getMe: () => me, images, getToken: () => store.get('tp-token') });
 const stats = createStats({ send });
 const lobby = createLobby({ send, getMe: () => me, onOpenTable: (path) => go(path) });
+const dash = createDashboard({ send, onOpenTable: (path) => go(path), openSettings: () => admin.open() });
 
-// ---------- routes: / the lobby, /t/<id> a table, /admin the lobby with the admin panel ----------
+// ---------- routes: / the lobby, /t/<id> a table, /admin the owner dashboard (admins) ----------
 let route = parseRoute(location.pathname);
 let routeSeq = 0; // only the latest route's reply counts
 let tableOnScreen = null; // the table whose state is showing, null on the lobby
@@ -66,6 +68,12 @@ async function openRoute() {
   route = parseRoute(location.pathname);
   const n = ++routeSeq;
   paintAway();
+  if (route.view === 'dashboard') {
+    if (me && !me.isAdmin) { history.replaceState(null, '', '/'); return openRoute(); }
+    if (me) { showDashScreen(); return; }
+    // `me` not here yet: the lobby until it says admin (see the 'me' handler)
+  }
+  dash.hide();
   if (route.view === 'table') {
     const r = await send('table:open', { tableId: route.tableId }); // a refusal is toasted: "That table has closed"
     if (n === routeSeq && !r.ok && r.error === 'That table has closed') {
@@ -78,7 +86,12 @@ async function openRoute() {
   const r = await send('lobby:open');
   if (n !== routeSeq || !r.ok) return;
   lobby.show(r.tables, r.modes);
-  if (route.view === 'admin' && me?.isAdmin && !admin.isOpen()) admin.open();
+}
+
+function showDashScreen() {
+  showLobbyScreen();
+  lobby.hide();
+  dash.show();
 }
 
 function showLobbyScreen() {
@@ -318,7 +331,9 @@ function connect(token) {
     $('btn-admin').hidden = !m.isAdmin;
     $('m-admin').hidden = !m.isAdmin;
     $('menu-who').textContent = m.username;
-    if (m.isAdmin && location.pathname === '/admin' && !admin.isOpen()) admin.open();
+    $('m-dash').hidden = !m.isAdmin;
+    if (route.view === 'dashboard' && !dash.isOpen()) openRoute(); // now we know whether they may see it
+    if (!m.isAdmin && dash.isOpen()) go('/');
     renderBoard();
   });
   socket.on('leaderboard', (rows) => {
@@ -328,6 +343,8 @@ function connect(token) {
     if (admin.isOpen()) admin.refresh();
   });
   socket.on('toast', (t) => { toast(t.text); sfx.chips(); });
+  socket.on('admin:dash:live', (d) => dash.onLive(d));
+  socket.on('admin:dash:trends', (d) => dash.onTrends(d));
 }
 
 // ---------- leaderboard & log ----------
@@ -500,8 +517,15 @@ document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () 
   $('tab-board').hidden = t.dataset.tab !== 'board';
   $('tab-log').hidden = t.dataset.tab !== 'log';
 }));
-$('btn-admin').addEventListener('click', () => admin.open());
-$('m-admin').addEventListener('click', () => admin.open());
+/** ⚙️: from the lobby, the dashboard; at a table, that table's settings; on the dashboard, the settings. */
+function adminButton() {
+  if (route.view === 'table') admin.open(route.tableId);
+  else if (route.view === 'dashboard') admin.open();
+  else go('/admin');
+}
+$('btn-admin').addEventListener('click', adminButton);
+$('m-admin').addEventListener('click', adminButton);
+$('m-dash').addEventListener('click', () => go('/admin'));
 $('m-board').addEventListener('click', () => drawer.classList.add('open'));
 
 // Phones in portrait: the 😀 button sits beside your own seat at the bottom instead of in the top bar.

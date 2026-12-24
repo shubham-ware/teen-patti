@@ -20,13 +20,13 @@ export function createWatchlist({ now = Date.now } = {}) {
   const alerts = new Map();
   const expired = (a) => a.ttlMs != null && now() - a.firedAt > a.ttlMs;
   const api = {
-    upsert({ kind, subject, text, tableId = null, userIds = [], ttlMs = null }) {
+    upsert({ kind, subject, text, tableId = null, userIds = [], users = [], ttlMs = null }) {
       const id = `${kind}:${subject}`;
       const old = alerts.get(id);
       if (old && expired(old)) alerts.delete(id);
       const prev = alerts.get(id);
       alerts.set(id, {
-        id, kind, text, tableId, userIds, ttlMs,
+        id, kind, text, tableId, userIds, users, ttlMs,
         at: now(), firedAt: prev?.firedAt ?? now(), dismissed: prev?.dismissed ?? false,
       });
     },
@@ -48,7 +48,7 @@ export function createWatchlist({ now = Date.now } = {}) {
     list() {
       for (const [id, a] of alerts) if (expired(a)) alerts.delete(id);
       return [...alerts.values()].filter((a) => !a.dismissed).sort((x, y) => y.at - x.at).slice(0, MAX_LISTED)
-        .map(({ id, kind, at, text, tableId, userIds }) => ({ id, kind, at, text, tableId, userIds }));
+        .map(({ id, kind, at, text, tableId, userIds, users }) => ({ id, kind, at, text, tableId, userIds, users }));
     },
   };
   return api;

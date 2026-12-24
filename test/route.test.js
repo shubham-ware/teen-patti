@@ -7,7 +7,7 @@ test('parseRoute', () => {
   assert.deepEqual(parseRoute('/t/12'), { view: 'table', tableId: 12, game: 'teenpatti' });
   assert.deepEqual(parseRoute('/poker/7'), { view: 'table', tableId: 7, game: 'poker' });
   assert.deepEqual(parseRoute('/t/abc'), { view: 'lobby' });
-  assert.deepEqual(parseRoute('/admin'), { view: 'admin' });
+  assert.deepEqual(parseRoute('/admin'), { view: 'dashboard' });
 });
 
 test('parseRoute: anything else is the lobby', () => {

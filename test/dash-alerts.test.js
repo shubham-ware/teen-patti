@@ -24,8 +24,9 @@ function world(at = T0) {
 test('upsert dedupes by kind and subject, and updates the text', () => {
   const w = createWatchlist({ now: () => T0 });
   w.upsert({ kind: 'chipFlow', subject: '1-2', text: 'a' });
-  w.upsert({ kind: 'chipFlow', subject: '1-2', text: 'b' });
+  w.upsert({ kind: 'chipFlow', subject: '1-2', text: 'b', userIds: [1, 2], users: [{ id: 1, name: 'Ana' }, { id: 2, name: 'Ben' }] });
   assert.deepEqual(w.list().map((a) => [a.id, a.text]), [['chipFlow:1-2', 'b']]);
+  assert.deepEqual(w.list()[0].users, [{ id: 1, name: 'Ana' }, { id: 2, name: 'Ben' }], 'names ride along for the Ban buttons');
 });
 
 test('dismiss hides until cleared; growing while dismissed stays hidden; re-firing after a clear shows again', () => {

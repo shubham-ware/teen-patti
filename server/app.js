@@ -340,10 +340,12 @@ export async function createApp({
       recordSample(db, { online: online.size, seated: tables.reduce((a, t) => a + t.seated, 0), tables: tables.length }, now());
       watchlist.replaceKind('chipFlow', findChipFlows(db, now()).map((f) => ({
         subject: `${f.loserId}>${f.winnerId}`, userIds: [f.loserId, f.winnerId],
+        users: [{ id: f.loserId, name: f.loserName }, { id: f.winnerId, name: f.winnerName }],
         text: `${f.loserName} → ${f.winnerName}: ${f.hands} hands, ${fmtNum(f.amount)} moved`,
       })));
       watchlist.replaceKind('newAccountDump', findNewAccountDumps(db, now()).map((d) => ({
         subject: String(d.userId), userIds: [d.userId, d.toId],
+        users: [{ id: d.userId, name: d.name }, { id: d.toId, name: d.toName }],
         text: `New account ${d.name} lost ${fmtNum(d.lost)}, mostly to ${d.toName}`,
       })));
     } catch (e) {
