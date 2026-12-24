@@ -12,21 +12,29 @@ function fakeRazorpay() {
   const fetchImpl = async (url, init) => {
     const body = JSON.parse(init.body);
     calls.push({ url, body });
+    if (url.endsWith('/cancel')) {
+      if (state.failCancel) return { ok: false, status: 500, json: async () => ({}) };
+      return { ok: true, status: 200, json: async () => ({ id: url.split('/').at(-2), status: 'cancelled' }) };
+    }
     const id = url.endsWith('/subscriptions') ? `sub_${++n}` : `plink_${++n}`;
     return { ok: true, status: 200, json: async () => ({ id, short_url: `https://rzp.io/i/${id}` }) };
   };
-  return { calls, client: createRazorpay({ keyId: 'k', keySecret: 's', webhookSecret: SECRET, fetchImpl }) };
+  const state = { failCancel: false };
+  return { calls, state, client: createRazorpay({ keyId: 'k', keySecret: 's', webhookSecret: SECRET, fetchImpl }) };
 }
 const begin = (opts = {}) => {
   const rp = fakeRazorpay();
   return start({ razorpay: rp.client, vipPlanId: 'plan_vip', publicUrl: 'https://tp.test', ...opts }).then((s) => ({ ...s, rp }));
 };
 let eventN = 0;
-async function hook(base, event, payload, { sig, eventId = `evt_${++eventN}` } = {}) {
+async function hook(base, event, payload, { sig, eventId = `evt_${++eventN}`, ip = '9.9.9.9' } = {}) {
   const raw = JSON.stringify({ event, payload });
   const r = await fetch(`${base}/api/razorpay/webhook`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-razorpay-event-id': eventId, 'x-razorpay-signature': sig ?? createHmac('sha256', SECRET).update(raw).digest('hex') },
+    headers: {
+      'content-type': 'application/json', 'x-razorpay-event-id': eventId, 'x-forwarded-for': ip,
+      'x-razorpay-signature': sig ?? createHmac('sha256', SECRET).update(raw).digest('hex'),
+    },
     body: raw,
   });
   return r.status;
@@ -95,7 +103,7 @@ test('VIP: link, then subscription webhooks set vip_until with grace and record 
   const r = await call(b, 'shop:vip', {});
   assert.equal(r.url, 'https://rzp.io/i/sub_1');
   const end = Math.floor(Date.now() / 1000) + 30 * 86400;
-  const sub = { subscription: { entity: { id: 'sub_1', status: 'active', current_end: end, notes: { userId: String(b.me.id) } } } };
+  const sub = { subscription: { entity: { id: 'sub_1', plan_id: 'plan_vip', status: 'active', current_end: end, notes: { userId: String(b.me.id) } } } };
   assert.equal(await hook(base, 'subscription.activated', sub), 200);
   assert.equal(app.db.vipUntil(b.me.id), end * 1000 + 3 * 86400_000);
   await hook(base, 'subscription.charged', { ...sub, payment: { entity: { id: 'pay_v1', amount: 14900 } } });
@@ -142,4 +150,92 @@ test('GET /shop serves the page (Razorpay sends players back there)', async () =
   const r = await fetch(`${base}/shop?paid=3`);
   assert.equal(r.status, 200);
   assert.match(await r.text(), /<!DOCTYPE html>/i);
+});
+
+test('a webhook that fails is processed when Razorpay retries it; a body without an event is acknowledged', async () => {
+  const { app, base, users } = await begin();
+  const [, b] = await users('Boss', 'Ana');
+  await call(b, 'shop:buy', { item: 'avatar:lion' });
+  const real = app.db.grant;
+  const err = console.error;
+  console.error = () => {};
+  app.db.grant = () => { app.db.grant = real; throw new Error('disk I/O error'); };
+  try {
+    assert.equal(await hook(base, ...linkPaid('plink_1', 'pay_1'), { eventId: 'evt_retry' }), 500);
+  } finally {
+    app.db.grant = real;
+    console.error = err;
+  }
+  assert.deepEqual(app.db.owned(b.me.id), []);
+  assert.equal(await hook(base, ...linkPaid('plink_1', 'pay_1'), { eventId: 'evt_retry' }), 200);
+  assert.deepEqual(app.db.owned(b.me.id), ['avatar:lion'], 'the retry grants');
+  assert.equal(await hook(base, undefined, {}), 200);
+});
+
+test('an unsigned flood from one address does not block Razorpay', async () => {
+  const { app, base, users } = await begin({ trustProxy: true });
+  const [, b] = await users('Boss', 'Ana');
+  await call(b, 'shop:buy', { item: 'avatar:tiger' });
+  for (let i = 0; i < 310; i++) await hook(base, 'payment_link.paid', {}, { sig: 'x', ip: '6.6.6.6' });
+  assert.equal(await hook(base, ...linkPaid('plink_1', 'pay_1'), { ip: '52.66.1.1' }), 200);
+  assert.deepEqual(app.db.owned(b.me.id), ['avatar:tiger']);
+});
+
+test('buying the same item twice before paying reuses the one link', async () => {
+  const { users, rp } = await begin();
+  const [, b] = await users('Boss', 'Ana');
+  const one = await call(b, 'shop:buy', { item: 'felt:royal' });
+  const two = await call(b, 'shop:buy', { item: 'felt:royal' });
+  assert.equal(two.url, one.url);
+  assert.equal(rp.calls.filter((c) => c.url.endsWith('/payment_links')).length, 1);
+});
+
+test('VIP: a second click before activation reuses the subscription; another plan grants nothing; cancel stops renewal', async () => {
+  const { app, base, users, rp } = await begin();
+  const [, b] = await users('Boss', 'Ana');
+  const one = await call(b, 'shop:vip', {});
+  assert.equal((await call(b, 'shop:vip', {})).url, one.url);
+  assert.equal(rp.calls.filter((c) => c.url.endsWith('/subscriptions')).length, 1);
+  const end = Math.floor(Date.now() / 1000) + 30 * 86400;
+  const entity = { id: 'sub_other', plan_id: 'plan_something_else', status: 'active', current_end: end, notes: { userId: String(b.me.id) } };
+  await hook(base, 'subscription.activated', { subscription: { entity } });
+  assert.equal(app.db.vipUntil(b.me.id), null, 'not the VIP plan');
+  await hook(base, 'subscription.activated', { subscription: { entity: { ...entity, id: 'sub_1', plan_id: 'plan_vip' } } });
+  assert.ok(app.db.vipUntil(b.me.id) > Date.now());
+  assert.equal((await call(b, 'shop:vip:cancel', {})).ok, true);
+  const cancel = rp.calls.find((c) => c.url.endsWith('/sub_1/cancel'));
+  assert.deepEqual(cancel.body, { cancel_at_cycle_end: 1 });
+  await hook(base, 'subscription.cancelled', { subscription: { entity: { ...entity, id: 'sub_1', plan_id: 'plan_vip', status: 'cancelled' } } });
+  app.db.setVip(b.me.id, Date.now() - 1, 'sub_1'); // the paid time ran out
+  const again = await call(b, 'shop:vip', {});
+  assert.notEqual(again.url, one.url, 'a cancelled subscription\'s link is not reused');
+});
+
+test('deleting a VIP account cancels the subscription first; a later charge is still recorded', async () => {
+  const { app, base, users, rp } = await begin();
+  const [, b] = await users('Boss', 'Ana');
+  const id = b.me.id;
+  app.db.setVip(id, Date.now() + 86400_000, 'sub_live');
+  rp.state.failCancel = true;
+  const err = console.error;
+  console.error = () => {};
+  try {
+    assert.equal((await call(b, 'account:delete', { confirm: 'Ana' })).error, 'Couldn\'t cancel your VIP — try again in a minute');
+  } finally {
+    console.error = err;
+  }
+  rp.state.failCancel = false;
+  assert.equal((await call(b, 'account:delete', { confirm: 'Ana' })).ok, true);
+  assert.deepEqual(rp.calls.filter((c) => c.url.endsWith('/sub_live/cancel')).at(-1).body, { cancel_at_cycle_end: 0 });
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    await hook(base, 'subscription.charged', {
+      subscription: { entity: { id: 'sub_live', plan_id: 'plan_vip', status: 'active', current_end: 1, notes: { userId: String(id) } } },
+      payment: { entity: { id: 'pay_after', amount: 14900 } },
+    });
+  } finally {
+    console.warn = warn;
+  }
+  assert.equal(app.db.recentPayments(1)[0].amount, 14900, 'recorded, so the owner can refund it');
 });

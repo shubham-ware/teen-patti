@@ -51,3 +51,12 @@ test('verify: right HMAC passes; wrong, wrong-length or missing fails without th
   assert.equal(rp.verify(body, undefined), false);
   assert.equal(rp.verify(Buffer.from('{"event":"payment_link.paid" }'), sig), false, 'the raw bytes count');
 });
+
+test('cancelSubscription posts cancel_at_cycle_end', async () => {
+  const { calls, rp } = fake({ status: 200, body: { id: 'sub_1', status: 'active' } });
+  await rp.cancelSubscription('sub_1', { atCycleEnd: true });
+  assert.equal(calls[0].url, 'https://api.razorpay.com/v1/subscriptions/sub_1/cancel');
+  assert.deepEqual(calls[0].body, { cancel_at_cycle_end: 1 });
+  await rp.cancelSubscription('sub_1');
+  assert.deepEqual(calls[1].body, { cancel_at_cycle_end: 0 });
+});

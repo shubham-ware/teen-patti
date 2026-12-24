@@ -160,7 +160,7 @@ export async function createApp({
   }
 
   const signInLimit = createRateLimit({ limit: 20, windowMs: 60_000 }); // per IP
-  const webhookLimit = createRateLimit({ limit: 300, windowMs: 60_000 }); // all of Razorpay together
+  const webhookLimit = createRateLimit({ limit: 300, windowMs: 60_000 }); // per IP: junk from one address can't block Razorpay's
   const buyLimit = createRateLimit({ limit: 10, windowMs: 60_000 }); // per player: each one asks Razorpay for a link
   const SIGN_IN = { '/api/google': googleSignIn, '/api/google/create': googleCreate, '/api/google/link': googleLink };
 
@@ -288,7 +288,7 @@ export async function createApp({
     if (t) broadcastState(t.id);
   };
   async function razorpayWebhook(req, res) {
-    if (!webhookLimit.hit('razorpay')) { req.resume(); return json(res, 429, { error: 'Slow down' }); }
+    if (!webhookLimit.hit(clientIp(req, trustProxy))) { req.resume(); return json(res, 429, { error: 'Slow down' }); }
     let raw;
     try { raw = await readRaw(req); } catch (e) { return json(res, 400, { error: e.message }); }
     // The signature is over the exact bytes received: check it before parsing anything.
@@ -296,40 +296,59 @@ export async function createApp({
     let body;
     try { body = JSON.parse(raw.toString('utf8')); } catch { return json(res, 400, { error: 'Bad JSON' }); }
     const eventId = String(req.headers['x-razorpay-event-id'] ?? '');
-    if (eventId && db.seenEvent(eventId)) return json(res, 200, { ok: true, repeat: true });
+    const after = []; // pushes to players: only once everything is saved
     try {
-      handleRazorpayEvent(body);
+      // The event id and every change it makes are saved together: if anything fails, nothing is kept and Razorpay's retry runs it again.
+      const repeat = db.atomically(() => {
+        if (eventId && db.seenEvent(eventId)) return true;
+        handleRazorpayEvent(body, after);
+        return false;
+      });
+      if (repeat) return json(res, 200, { ok: true, repeat: true });
     } catch (e) {
       console.error('[teen-patti] Razorpay webhook failed', e);
       return json(res, 500, { error: 'Something went wrong' }); // Razorpay retries
     }
+    for (const fn of after) fn();
     return json(res, 200, { ok: true });
   }
-  function handleRazorpayEvent({ event, payload = {} }) {
+  function handleRazorpayEvent({ event, payload } = {}, after) {
+    if (typeof event !== 'string' || !payload || typeof payload !== 'object') return;
     const entity = (k) => payload[k]?.entity ?? null;
     if (event === 'payment_link.paid') {
       const link = entity('payment_link');
       const r = link && db.markPaid(link.id, entity('payment')?.id ?? null);
       if (!r) return console.warn('[teen-patti] Razorpay: payment for an unknown link', link?.id);
-      if (r.fresh && r.payment.item && db.grant(r.payment.userId, r.payment.item, 'purchase', r.payment.id)) {
-        lookChanged(r.payment.userId);
-        if (online.has(r.payment.userId)) io.to(`user:${r.payment.userId}`).emit('toast', { text: `Thanks! ${CATALOG[r.payment.item]?.name ?? 'Your item'} is yours.` });
+      if (!r.fresh || !r.payment.item) return;
+      const uid = r.payment.userId;
+      if (db.grant(uid, r.payment.item, 'purchase', r.payment.id)) {
+        after.push(() => {
+          lookChanged(uid);
+          if (online.has(uid)) io.to(`user:${uid}`).emit('toast', { text: `Thanks! ${CATALOG[r.payment.item]?.name ?? 'Your item'} is yours.` });
+        });
+      } else {
+        console.warn(`[teen-patti] Razorpay: payment ${r.payment.id} paid but not granted (deleted account or already owned) — consider a refund`);
       }
     } else if (event === 'refund.processed') {
       const p = db.markRefunded(entity('refund')?.payment_id);
-      if (p) lookChanged(p.userId);
+      if (p) after.push(() => lookChanged(p.userId));
+      else console.warn('[teen-patti] Razorpay: refund for a payment not paid here yet', entity('refund')?.payment_id);
     } else if (event.startsWith('subscription.')) {
       const sub = entity('subscription');
       if (!sub) return;
+      if (sub.plan_id !== vipPlanId) return console.warn('[teen-patti] Razorpay: subscription to another plan', sub.id, sub.plan_id);
       const user = db.getUserByVipSub(sub.id) ?? db.getUser(Number(sub.notes?.userId));
-      if (!user || user.deletedAt) return console.warn('[teen-patti] Razorpay: subscription for an unknown player', sub.id);
-      if ((event === 'subscription.activated' || event === 'subscription.charged') && sub.current_end) {
-        db.setVip(user.id, Math.max(db.vipUntil(user.id) ?? 0, sub.current_end * 1000 + VIP.graceMs), sub.id);
-      }
+      if (!user) return console.warn('[teen-patti] Razorpay: subscription for an unknown player', sub.id);
       const pay = entity('payment');
-      if (event === 'subscription.charged' && pay?.id) db.recordVipCharge(user.id, pay.amount, pay.id);
-      // halted / cancelled / completed: vip_until stays, so the paid time runs out by itself.
-      lookChanged(user.id);
+      if (event === 'subscription.charged' && pay?.id) db.recordVipCharge(user.id, pay.amount, pay.id); // recorded even for a deleted account: the owner may owe a refund
+      if (user.deletedAt) return console.warn(`[teen-patti] Razorpay: subscription ${sub.id} event for a deleted account — check it is cancelled`);
+      if (event === 'subscription.activated' || event === 'subscription.charged') {
+        db.clearVipPending(sub.id);
+        if (sub.current_end) db.setVip(user.id, Math.max(db.vipUntil(user.id) ?? 0, sub.current_end * 1000 + VIP.graceMs), sub.id);
+      } else {
+        db.clearVipPending(sub.id); // halted / cancelled / completed: vip_until stays, so the paid time runs out by itself
+      }
+      after.push(() => lookChanged(user.id));
     }
   }
   const shopOpen = () => { if (!razorpay) throw new Error('The shop is closed'); };
@@ -1012,13 +1031,23 @@ export async function createApp({
     on('account:logoutAll', () => {
       setImmediate(() => signOutEverywhere(id)); // after the ack goes out
     });
-    on('account:delete', ({ confirm }) => {
+    on('account:delete', async ({ confirm }) => {
       const u = db.getUser(id);
       if (String(confirm ?? '').trim().toLowerCase() !== u.username.toLowerCase()) throw new Error('Type your username to confirm');
       if (registry.seatedTableOf(id)) throw new Error('Stand up first');
       // Stood up mid-hand, or a side-bet still open: that hand would still move their chips.
       if (hasAnySeat(id) || registry.sideBetTableOf(id)) throw new Error('Wait for your hand to finish');
       if (hasUnsavedHand(id)) throw new Error('Your last hand is still being saved — try again in a moment');
+      // A VIP subscription would keep charging a deleted account: end it first.
+      const subId = db.vipSubOf(id);
+      if (razorpay && subId && (isVip(id) || db.vipPending(id))) {
+        try {
+          await razorpay.cancelSubscription(subId);
+        } catch {
+          throw new Error('Couldn\'t cancel your VIP — try again in a minute');
+        }
+      }
+      if (registry.seatedTableOf(id) || hasAnySeat(id)) throw new Error('Stand up first'); // they sat down while we waited on Razorpay
       db.deleteAccount(id);
       broadcastLeaderboard();
       setImmediate(() => io.in(`user:${id}`).disconnectSockets(true));
@@ -1092,22 +1121,33 @@ export async function createApp({
       const entry = CATALOG[item];
       if (!entry) throw new Error('No such item');
       if (db.owned(id).includes(item)) throw new Error('You already have that');
+      const open = db.openPaymentFor(id, item); // a link from a minute ago (another tab, a back button): the same one
+      if (open) return { url: open };
       if (!buyLimit.hit(id)) throw new Error('Slow down');
       const paymentId = db.createPayment({ userId: id, kind: 'item', item, amount: entry.price });
       const link = await razorpay.paymentLink({
         amount: entry.price, description: entry.name, referenceId: paymentId, userId: id, callbackUrl: `${backTo(socket)}/shop?paid=${paymentId}`,
       });
-      db.setPaymentRef(paymentId, link.id);
+      db.setPaymentRef(paymentId, link.id, link.shortUrl);
       return { url: link.shortUrl };
     });
     on('shop:vip', async () => {
       shopOpen();
       if (!vipPlanId) throw new Error('VIP is not available');
       if (isVip(id)) throw new Error('You are already VIP');
+      const pending = db.vipPending(id); // not paid yet: the same link, never a second subscription
+      if (pending) return { url: pending.url };
       if (!buyLimit.hit(id)) throw new Error('Slow down');
       const sub = await razorpay.subscription({ planId: vipPlanId, userId: id });
-      db.setVip(id, db.vipUntil(id), sub.id);
+      db.setVipPending(id, sub.id, sub.shortUrl);
       return { url: sub.shortUrl };
+    });
+    on('shop:vip:cancel', async () => {
+      shopOpen();
+      const subId = db.vipSubOf(id);
+      if (!subId || !isVip(id)) throw new Error('You are not VIP');
+      await razorpay.cancelSubscription(subId, { atCycleEnd: true }); // the month already paid for stays
+      return { until: db.vipUntil(id) };
     });
     on('shop:equip', ({ kind, value }) => {
       if (!LOOK_SLOTS.includes(kind)) throw new Error('You don\'t have that');

@@ -116,7 +116,7 @@ Pick **Poker** in the create form for a No-Limit Texas Hold'em table: the big bl
 Players open ☰ → **Shop**. Everything sold is looks or perks; **nothing gives chips, refills or an edge in a hand**, and the chip ledger never sees a payment.
 
 - **Card backs** (₹49): everyone sees them on your cards. **Table felts** (₹49): only you see yours. **Badges** (₹29): an emoji by your name at the table. **Party reactions** (₹29): 🎉 😎 🙏 💸.
-- **VIP** (₹149/month): private tables (hidden from the lobby, joined only with their invite link from ☰ → **Copy invite link**), two open tables instead of one, and a ★ by your name. VIP lasts until the paid month ends plus 3 days' grace; cancelling stops the renewal.
+- **VIP** (₹149/month): private tables (hidden from the lobby, joined only with their invite link from ☰ → **Copy invite link**), two open tables instead of one, and a ★ by your name. VIP lasts until the paid month ends plus 3 days' grace; **Stop renewing** in the shop cancels the renewal at Razorpay (the paid month stays), and deleting the account cancels it at once. Buying again before paying reuses the same link, so nobody is billed twice.
 - Buy takes you to Razorpay's page and back. The item arrives when Razorpay's signed webhook does, usually within seconds. A refund made in the Razorpay dashboard takes the item back.
 - Prices live in `server/shop/catalog.js`.
 - **Admin:** Settings lists the latest 50 payments; each player has **Give** and **Take back** for any item (gifts, mistakes). The owner dashboard shows **revenue today** once the shop is on.

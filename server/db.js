@@ -156,8 +156,14 @@ export function openDb(path = 'data/teenpatti.db', { now: clock = Date.now } = {
   const q = (s) => sql.prepare(s);
   const hasColumn = (table, col) => q(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
 
+  let txDepth = 0; // nested tx() runs inside the outer one: all of it commits or rolls back together
   const tx = (fn) => {
+    if (txDepth > 0) {
+      txDepth++;
+      try { return fn(); } finally { txDepth--; }
+    }
     sql.exec('BEGIN');
+    txDepth = 1;
     try {
       const r = fn();
       sql.exec('COMMIT');
@@ -165,6 +171,8 @@ export function openDb(path = 'data/teenpatti.db', { now: clock = Date.now } = {
     } catch (e) {
       sql.exec('ROLLBACK');
       throw e;
+    } finally {
+      txDepth = 0;
     }
   };
 
@@ -192,6 +200,10 @@ export function openDb(path = 'data/teenpatti.db', { now: clock = Date.now } = {
       payment_id INTEGER, granted_at INTEGER NOT NULL, revoked_at INTEGER)`);
     sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS entitlements_live ON entitlements(user_id, item) WHERE revoked_at IS NULL');
     sql.exec('CREATE TABLE IF NOT EXISTS webhook_events (event_id TEXT PRIMARY KEY, received_at INTEGER NOT NULL)');
+    // A refund Razorpay reported before the payment it refunds (webhooks can arrive out of order).
+    sql.exec('CREATE TABLE IF NOT EXISTS early_refunds (provider_payment_id TEXT PRIMARY KEY, at INTEGER NOT NULL)');
+    if (!hasColumn('payments', 'provider_url')) sql.exec('ALTER TABLE payments ADD COLUMN provider_url TEXT');
+    if (!hasColumn('users', 'vip_sub_url')) sql.exec('ALTER TABLE users ADD COLUMN vip_sub_url TEXT'); // a VIP link not paid yet
     sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_vip_sub ON users(vip_sub_id)');
     if (!hasColumn('tables', 'invite')) sql.exec('ALTER TABLE tables ADD COLUMN invite TEXT'); // VIP private tables: null = public
     if (!hasColumn('sessions', 'last_used')) {
@@ -226,19 +238,33 @@ export function openDb(path = 'data/teenpatti.db', { now: clock = Date.now } = {
     createPayment: ({ userId, kind, item = null, amount }) => Number(q(
       'INSERT INTO payments (user_id, kind, item, amount, created_at) VALUES (?, ?, ?, ?, ?)',
     ).run(userId, kind, item, amount, now()).lastInsertRowid),
-    setPaymentRef: (id, providerRef) => q('UPDATE payments SET provider_ref = ? WHERE id = ?').run(providerRef, id),
+    setPaymentRef: (id, providerRef, url = null) => q('UPDATE payments SET provider_ref = ?, provider_url = ? WHERE id = ?').run(providerRef, url, id),
+    /** A payment link for this item made in the last day and not paid yet: buying again reuses it, so nobody pays twice. */
+    openPaymentFor: (userId, item) => q(`SELECT provider_url AS url FROM payments WHERE user_id = ? AND item = ? AND status = 'created'
+      AND provider_url IS NOT NULL AND created_at > ? ORDER BY id DESC LIMIT 1`).get(userId, item, now() - 24 * 60 * 60_000)?.url ?? null,
+    atomically: (fn) => tx(fn),
     /** Paid at the provider. fresh: false when this payment was already marked (a repeated webhook). null: unknown reference. */
     markPaid: (providerRef, providerPaymentId) => tx(() => {
       const r = q('SELECT * FROM payments WHERE provider_ref = ?').get(providerRef);
       if (!r) return null;
       if (r.status !== 'created') return { payment: toPayment(r), fresh: false };
+      if (providerPaymentId && q('DELETE FROM early_refunds WHERE provider_payment_id = ?').run(providerPaymentId).changes) {
+        q("UPDATE payments SET status = 'refunded', paid_at = ?, provider_payment_id = ? WHERE id = ?").run(now(), providerPaymentId, r.id);
+        return { payment: toPayment(q('SELECT * FROM payments WHERE id = ?').get(r.id)), fresh: false }; // refunded already: no item
+      }
       q("UPDATE payments SET status = 'paid', paid_at = ?, provider_payment_id = ? WHERE id = ?").run(now(), providerPaymentId, r.id);
       return { payment: toPayment(q('SELECT * FROM payments WHERE id = ?').get(r.id)), fresh: true };
     }),
     /** Refunded at the provider: the payment's item goes away. null if no paid payment has that id. */
     markRefunded: (providerPaymentId) => tx(() => {
       const r = q("SELECT * FROM payments WHERE provider_payment_id = ? AND status = 'paid'").get(providerPaymentId);
-      if (!r) return null;
+      if (!r) {
+        // Not paid here (yet): remember it, so the payment's late webhook doesn't hand out the item.
+        if (providerPaymentId && !q('SELECT 1 FROM payments WHERE provider_payment_id = ?').get(providerPaymentId)) {
+          q('INSERT OR IGNORE INTO early_refunds (provider_payment_id, at) VALUES (?, ?)').run(providerPaymentId, now());
+        }
+        return null;
+      }
       q("UPDATE payments SET status = 'refunded' WHERE id = ?").run(r.id);
       if (r.item) {
         q('UPDATE entitlements SET revoked_at = ? WHERE user_id = ? AND item = ? AND payment_id = ? AND revoked_at IS NULL').run(now(), r.user_id, r.item, r.id);
@@ -262,6 +288,14 @@ export function openDb(path = 'data/teenpatti.db', { now: clock = Date.now } = {
     getLook: (userId) => readLook(q('SELECT look_json FROM users WHERE id = ?').get(userId)?.look_json),
     setLook: (userId, look) => q('UPDATE users SET look_json = ? WHERE id = ?').run(JSON.stringify(look), userId),
     setVip: (userId, until, subId) => q('UPDATE users SET vip_until = ?, vip_sub_id = ? WHERE id = ?').run(until, subId, userId),
+    /** A VIP subscription link made but not paid: shown again instead of a second subscription. */
+    setVipPending: (userId, subId, url) => q('UPDATE users SET vip_sub_id = ?, vip_sub_url = ? WHERE id = ?').run(subId, url, userId),
+    vipPending: (userId) => {
+      const r = q('SELECT vip_sub_id, vip_sub_url FROM users WHERE id = ?').get(userId);
+      return r?.vip_sub_url ? { subId: r.vip_sub_id, url: r.vip_sub_url } : null;
+    },
+    clearVipPending: (subId) => q('UPDATE users SET vip_sub_url = NULL WHERE vip_sub_id = ?').run(subId),
+    vipSubOf: (userId) => q('SELECT vip_sub_id FROM users WHERE id = ?').get(userId)?.vip_sub_id ?? null,
     vipUntil: (userId) => q('SELECT vip_until FROM users WHERE id = ?').get(userId)?.vip_until ?? null,
     getUserByVipSub: (subId) => {
       const r = q('SELECT id FROM users WHERE vip_sub_id = ?').get(subId);

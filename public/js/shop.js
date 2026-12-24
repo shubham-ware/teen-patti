@@ -80,7 +80,20 @@ export function createShop({ send }) {
     const until = data.vipUntil && data.vipUntil > Date.now() ? new Date(data.vipUntil) : null;
     vipBox.append(el('h3', null, '★ VIP'), el('p', 'shop-dim',
       'Private tables with an invite link, two tables open at once and a ★ by your name. No chips, no edge in a hand.'));
-    if (until) vipBox.append(el('p', null, `You're VIP until ${until.toLocaleDateString()}. Manage or cancel it from the Razorpay email.`));
+    if (until) {
+      vipBox.append(el('p', null, `You're VIP until ${until.toLocaleDateString()}; it renews each month.`));
+      const stop = el('button', 'btn btn-small', 'Stop renewing');
+      stop.type = 'button';
+      stop.addEventListener('click', async () => {
+        if (!stop.classList.contains('armed')) { stop.classList.add('armed'); stop.textContent = 'Tap again to stop renewing'; return; }
+        stop.disabled = true;
+        const r = await send('shop:vip:cancel', {});
+        if (r.ok) toast(`VIP won't renew. It stays on until ${until.toLocaleDateString()}.`);
+        else toast(r.error || 'Could not do that', 'err');
+        stop.textContent = r.ok ? 'Won\'t renew' : 'Stop renewing';
+      });
+      vipBox.append(stop);
+    }
     else if (data.vip) {
       const b = el('button', 'btn btn-gold', `Become VIP · ${rupees(data.vipPrice)}/month`);
       b.type = 'button';

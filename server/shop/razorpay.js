@@ -21,19 +21,29 @@ export function createRazorpay({ keyId, keySecret, webhookSecret, fetchImpl = fe
       throw unavailable();
     }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.id || !data.short_url) {
+    if (!res.ok || !data.id) {
       console.error(`[teen-patti] Razorpay ${path} → ${res.status}`, data?.error?.description ?? '');
       throw unavailable();
     }
-    return { id: data.id, shortUrl: data.short_url };
+    return data;
   }
+  /** A hosted page the player is sent to. */
+  const page = async (path, body) => {
+    const data = await post(path, body);
+    if (!data.short_url) { console.error(`[teen-patti] Razorpay ${path}: no short_url`); throw unavailable(); }
+    return { id: data.id, shortUrl: data.short_url };
+  };
   return {
-    paymentLink: ({ amount, description, referenceId, userId, callbackUrl }) => post('/payment_links', {
+    paymentLink: ({ amount, description, referenceId, userId, callbackUrl }) => page('/payment_links', {
       amount, currency: 'INR', description, reference_id: String(referenceId), notes: { userId: String(userId) },
       callback_url: callbackUrl, callback_method: 'get',
     }),
     /** Monthly until cancelled: total_count is the most renewals Razorpay allows us to ask for, in practice "forever". */
-    subscription: ({ planId, userId }) => post('/subscriptions', { plan_id: planId, total_count: 120, customer_notify: 1, notes: { userId: String(userId) } }),
+    subscription: ({ planId, userId }) => page('/subscriptions', { plan_id: planId, total_count: 120, customer_notify: 1, notes: { userId: String(userId) } }),
+    /** atCycleEnd: stop renewing but keep the month paid for; otherwise end it now. */
+    cancelSubscription: async (subId, { atCycleEnd = false } = {}) => {
+      await post(`/subscriptions/${encodeURIComponent(subId)}/cancel`, { cancel_at_cycle_end: atCycleEnd ? 1 : 0 });
+    },
     /** HMAC-SHA256 of the raw body with the webhook secret, compared in constant time. */
     verify(rawBody, signature) {
       if (typeof signature !== 'string') return false;

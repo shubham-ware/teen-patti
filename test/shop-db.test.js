@@ -112,3 +112,26 @@ test('invariant: nothing paid changes chips or the chip ledger', () => {
   db.revoke(b.id, 'felt:purple');
   assert.deepEqual({ chips: chips(), rows: ledgerRows() }, before);
 });
+
+test('a refund that arrives before its payment: the late payment is marked refunded and grants nothing', () => {
+  const { db, user } = world();
+  const a = user('Ana');
+  const id = db.createPayment({ userId: a.id, kind: 'item', item: 'cardBack:gold', amount: 4900 });
+  db.setPaymentRef(id, 'plink_early');
+  assert.equal(db.markRefunded('pay_early'), null);
+  const r = db.markPaid('plink_early', 'pay_early');
+  assert.equal(r.fresh, false);
+  assert.equal(r.payment.status, 'refunded');
+  assert.equal(db.revenueSince(0), 0);
+});
+
+test('atomically: nested work commits or rolls back as one', () => {
+  const { db } = world();
+  assert.throws(() => db.atomically(() => {
+    db.seenEvent('evt_a');
+    db.atomically(() => db.seenEvent('evt_b'));
+    throw new Error('boom');
+  }), /boom/);
+  assert.equal(db.seenEvent('evt_a'), false, 'rolled back with the outer work');
+  assert.equal(db.seenEvent('evt_b'), false);
+});
