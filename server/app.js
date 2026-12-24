@@ -6,7 +6,10 @@ import { Server } from 'socket.io';
 import { openDb, MAIN_TABLE_ID } from './db.js';
 import { randomBytes } from 'node:crypto';
 import { checkPin, hashPin, validatePin, validateUsername, publicUser } from './auth.js';
-import { TableRegistry, NOT_AT_POKER } from './game/registry.js';
+import { TableRegistry, NOT_AT_POKER, MAX_TABLES } from './game/registry.js';
+import { recordSample, samplesSince, computeTrends, startOfDay } from './dashboard/stats.js';
+import { createWatchlist, createBurstCounter, findChipFlows, findNewAccountDumps, BIG_WIN_POT, SIGNIN_BURST, FIRE_TTL_MS } from './dashboard/alerts.js';
+import { createLiveStats } from './dashboard/live.js';
 import { MODES, modeById } from './game/modes.js';
 import { buildView } from './game/view.js';
 import { buildPokerView } from './game/poker/view.js';
@@ -63,7 +66,7 @@ const unavailableGoogle = async () => { throw Object.assign(new Error('Google si
 
 export async function createApp({
   dbPath = 'data/teenpatti.db', port = 3000, host = '0.0.0.0', timing, dealersDir = 'data/dealers',
-  verifyGoogle = unavailableGoogle, googleClientId = null, adminEmails = [], now = Date.now, trustProxy = false,
+  verifyGoogle = unavailableGoogle, googleClientId = null, adminEmails = [], now = Date.now, trustProxy = false, dashTiming = {},
 } = {}) {
   const db = openDb(dbPath);
   const images = createImageStore(dealersDir);
@@ -168,6 +171,7 @@ export async function createApp({
     } catch (e) {
       const status = e.status ?? 500;
       if (status === 500) console.error('sign-in failed', e);
+      if (status === 401 || status === 429) refusedSignIn();
       return json(res, status, { error: status === 500 ? 'Something went wrong' : e.message });
     }
   }
@@ -268,6 +272,7 @@ export async function createApp({
     }
     if (req.method === 'POST' && Object.hasOwn(SIGN_IN, path) && !signInLimit.hit(clientIp(req, trustProxy))) {
       req.resume();
+      refusedSignIn();
       return json(res, 429, { error: 'Slow down' });
     }
     if (req.method === 'POST' && (path === '/api/logout' || Object.hasOwn(SIGN_IN, path))) return api(req, res, path);
@@ -290,6 +295,72 @@ export async function createApp({
   const io = new Server(server, { serveClient: true });
   const online = new Map(); // userId -> connected socket count
   const watchers = new Map(); // tableId -> Set of sockets watching that table
+
+  // ---------- owner dashboard ----------
+  const DASH = { liveMs: 2000, trendsMs: 60_000, sampleMs: 300_000, firstSampleMs: 10_000, ...dashTiming };
+  const fmtNum = (n) => Math.round(n).toLocaleString('en-US');
+  const watchlist = createWatchlist({ now });
+  const signInBurst = createBurstCounter({ now });
+  const liveStats = createLiveStats({
+    now,
+    seed: {
+      handEnds: db.raw.prepare('SELECT ended_at FROM hands WHERE ended_at > ?').all(now() - 60 * 60_000).map((r) => r.ended_at),
+      samplesToday: samplesSince(db, startOfDay(now())),
+    },
+  });
+  let trendsCache = null; // { at, data }: computed at most once per trends tick
+  const trendsNow = () => {
+    if (!trendsCache || now() - trendsCache.at >= DASH.trendsMs / 2) trendsCache = { at: now(), data: computeTrends(db, now()) };
+    return trendsCache.data;
+  };
+  const liveNow = () => liveStats.snapshot({ online: online.size, registry, maxTables: MAX_TABLES, alerts: watchlist.list() });
+  const dashWatchers = () => io.sockets.adapter.rooms.get('dash')?.size ?? 0;
+  const dashTimers = { live: null, trends: null, sample: null, firstSample: null };
+  const pushLive = () => { if (dashWatchers()) io.to('dash').emit('admin:dash:live', liveNow()); };
+  const pushTrends = () => {
+    if (!dashWatchers()) return;
+    try { io.to('dash').emit('admin:dash:trends', trendsNow()); } catch (e) { console.error('[teen-patti] dashboard trends failed', e); }
+  };
+  /** The 2 s and 60 s pushes run only while an admin has the dashboard open. */
+  const dashStart = () => {
+    if (dashTimers.live) return;
+    dashTimers.live = setInterval(pushLive, DASH.liveMs);
+    dashTimers.trends = setInterval(pushTrends, DASH.trendsMs);
+  };
+  const dashStopIfEmpty = () => {
+    if (dashWatchers() || !dashTimers.live) return;
+    clearInterval(dashTimers.live);
+    clearInterval(dashTimers.trends);
+    dashTimers.live = dashTimers.trends = null;
+  };
+  /** Every 5 minutes, watched or not: an online sample and the two ledger checks for alt accounts. */
+  const dashSample = () => {
+    try {
+      const tables = registry.list();
+      recordSample(db, { online: online.size, seated: tables.reduce((a, t) => a + t.seated, 0), tables: tables.length }, now());
+      watchlist.replaceKind('chipFlow', findChipFlows(db, now()).map((f) => ({
+        subject: `${f.loserId}>${f.winnerId}`, userIds: [f.loserId, f.winnerId],
+        text: `${f.loserName} → ${f.winnerName}: ${f.hands} hands, ${fmtNum(f.amount)} moved`,
+      })));
+      watchlist.replaceKind('newAccountDump', findNewAccountDumps(db, now()).map((d) => ({
+        subject: String(d.userId), userIds: [d.userId, d.toId],
+        text: `New account ${d.name} lost ${fmtNum(d.lost)}, mostly to ${d.toName}`,
+      })));
+    } catch (e) {
+      console.error('[teen-patti] dashboard sample failed', e);
+    }
+  };
+  dashTimers.firstSample = setTimeout(() => {
+    dashSample();
+    dashTimers.sample = setInterval(dashSample, DASH.sampleMs);
+    dashTimers.sample.unref();
+  }, DASH.firstSampleMs);
+  dashTimers.firstSample.unref();
+  function refusedSignIn() {
+    signInBurst.hit();
+    const n = signInBurst.count();
+    if (n >= SIGNIN_BURST) watchlist.upsert({ kind: 'signInBurst', subject: 'all', text: `${n} refused sign-ins in 10 minutes`, ttlMs: FIRE_TTL_MS });
+  }
 
   /** A seat at any table, one they leave when its hand ends included. */
   const hasAnySeat = (userId) => allTables().some((t) => t.seatOf(userId) !== null);
@@ -415,6 +486,7 @@ export async function createApp({
     } else io.to(room).emit('event', e);
   });
   registry.on('closed', (tableId) => {
+    watchlist.clear('unsaved', String(tableId));
     io.to(`table:${tableId}`).emit('tableClosed', { tableId });
     for (const s of watchers.get(tableId) ?? []) {
       s.leave(`table:${tableId}`);
@@ -459,6 +531,13 @@ export async function createApp({
   const sendMeToBettors = (r) => Object.keys(r.sideDeltas ?? {}).forEach((uid) => sendMe(Number(uid)));
   registry.on('table:handEnd', (tableId, r) => {
     const table = registry.get(tableId);
+    liveStats.handEnded(now());
+    if (r.pot >= BIG_WIN_POT) {
+      watchlist.upsert({
+        kind: 'bigWin', subject: `${tableId}:${r.handNumber}`, tableId, userIds: r.winnerIds ?? [], ttlMs: FIRE_TTL_MS,
+        text: `Pot of ${fmtNum(r.pot)} at ${table.name}`,
+      });
+    }
     try {
       save(r, tableId);
       sendMeToBettors(r);
@@ -468,6 +547,7 @@ export async function createApp({
       table.unsaved = new Set([...Object.keys(r.deltas), ...Object.keys(r.sideDeltas ?? {})].map(Number));
       console.error(`[teen-patti] failed to save hand at table ${tableId}`, e, JSON.stringify(r));
       table.setPaused('saveFailed');
+      watchlist.upsert({ kind: 'unsaved', subject: String(tableId), tableId, text: `Hand at ${table.name} not saved — Resume in Settings` });
       for (const id of online.keys()) {
         if (db.getUser(id)?.isAdmin) {
           io.to(`user:${id}`).emit('toast', {
@@ -517,6 +597,7 @@ export async function createApp({
     const id = socket.data.userId;
     socket.join(`user:${id}`);
     online.set(id, (online.get(id) ?? 0) + 1);
+    liveStats.observeOnline(online.size);
     socket.data.tableId = null; // the table this socket watches; null: none (the lobby, or not opened yet)
     db.touch(id);
     for (const t of allTables()) t.setConnected(id, true); // a no-op where they have no seat
@@ -697,6 +778,7 @@ export async function createApp({
         broadcastLeaderboard();
       }
       // During a restart the table stays paused like every other: no new hand.
+      if (!pendingSaves.has(tid)) watchlist.clear('unsaved', String(tid));
       if (table.paused === 'saveFailed') table.setPaused(draining ? 'restarting' : null);
     });
     on('admin:closeTable', ({ tableId }) => {
@@ -803,6 +885,7 @@ export async function createApp({
       if (value) {
         registry.seatedTableOf(u.id)?.stand(u.id); // mid-hand: out of the hand now; the seat frees when it ends
         signOutEverywhere(u.id);
+        watchlist.dropUser(u.id);
       }
       broadcastLeaderboard();
     });
@@ -860,11 +943,34 @@ export async function createApp({
       if (!u) throw new Error('No such player');
       if (!value && u.isAdmin && db.countAdmins() <= 1) throw new Error('Can\'t remove the last admin');
       db.setAdmin(userId, !!value);
+      if (!value) {
+        io.in(`user:${userId}`).socketsLeave('dash'); // no more owner numbers for a former admin
+        dashStopIfEmpty();
+      }
       io.to(`user:${userId}`).emit('me', meFor(userId));
+    });
+    on('admin:dash:watch', () => {
+      requireAdmin(socket);
+      socket.join('dash');
+      dashStart();
+      setImmediate(() => {
+        socket.emit('admin:dash:live', liveNow());
+        try { socket.emit('admin:dash:trends', trendsNow()); } catch (e) { console.error('[teen-patti] dashboard trends failed', e); }
+      });
+    });
+    on('admin:dash:unwatch', () => {
+      socket.leave('dash');
+      dashStopIfEmpty();
+    });
+    on('admin:dash:dismiss', ({ id: alertId }) => {
+      requireAdmin(socket);
+      watchlist.dismiss(String(alertId ?? ''));
+      pushLive();
     });
 
     socket.on('disconnect', () => {
       unwatch();
+      dashStopIfEmpty();
       const n = (online.get(id) ?? 1) - 1;
       if (n <= 0) {
         online.delete(id);
@@ -880,6 +986,7 @@ export async function createApp({
 
   return {
     server, io, db,
+    dash: { watchlist },
     /** The main table. */
     get table() { return registry.get(MAIN_TABLE_ID); },
     tables: registry,
@@ -911,6 +1018,7 @@ export async function createApp({
       if (closed) return;
       closed = true;
       clearTimeout(lobbyTimer);
+      for (const t of Object.values(dashTimers)) { clearInterval(t); clearTimeout(t); }
       for (const t of tipTimers) clearTimeout(t);
       tipTimers.clear();
       registry.destroy();
