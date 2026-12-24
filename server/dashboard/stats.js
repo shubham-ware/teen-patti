@@ -4,6 +4,10 @@ import { modeById } from '../game/modes.js';
 const DAY_MS = 24 * 60 * 60_000;
 const KEEP_MS = 30 * DAY_MS;
 const PLAY = "('hand', 'sidebet')";
+/** Today's players who had played before: today's rows first (by time), then one indexed look back each. Never a scan of the whole ledger. */
+export const RETURNING_SQL = `SELECT COUNT(*) AS n FROM (SELECT DISTINCT user_id FROM ledger INDEXED BY ledger_at
+    WHERE at >= ? AND reason IN ${PLAY}) t
+  WHERE EXISTS (SELECT 1 FROM ledger p WHERE p.user_id = t.user_id AND p.at < ? AND p.reason IN ${PLAY})`;
 
 /** Local midnight of the day `t` falls in. */
 export function startOfDay(t) {
@@ -67,10 +71,7 @@ export function computeTrends(db, now) {
     const end = i === 0 ? now + 1 : startOfDay(start + DAY_MS + DAY_MS / 2);
     active7d.push(activeOn.get(start, end).n);
   }
-  // Today's players first (by time), then one indexed look back each: never a scan of the whole ledger.
-  const returning = q(`SELECT COUNT(*) AS n FROM (SELECT DISTINCT user_id FROM ledger INDEXED BY ledger_at
-      WHERE at >= ? AND reason IN ${PLAY}) t
-    WHERE EXISTS (SELECT 1 FROM ledger p WHERE p.user_id = t.user_id AND p.at < ? AND p.reason IN ${PLAY})`).get(today, today).n;
+  const returning = q(RETURNING_SQL).get(today, today).n;
   const activeToday = active7d[6];
 
   const samples = samplesSince(db, now - 7 * DAY_MS);
