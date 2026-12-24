@@ -17,6 +17,7 @@ import { TIP_AMOUNTS, TIP_GAP_MS, NO_DEALER, NO_DEALER_TIP } from './game/dealer
 import { MAX_IMAGE_BYTES, sniffImage, createImageStore } from './dealer-images.js';
 import { createLockout, formatWait } from './lockout.js';
 import { createRateLimit, clientIp } from './rate-limit.js';
+import { CATALOG, LOOK_SLOTS, DEFAULT_LOOK, PACK_REACTIONS, PACK_ITEM, VIP, itemOf } from './shop/catalog.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 // Server modules that the browser also uses (no Node APIs inside).
@@ -55,6 +56,7 @@ const REACT_GAP_MS = 1000; // per user: at most one reaction a second
 const isPoker = (table) => table.game === 'poker';
 /** The view of the table this user may see, by game. */
 const viewFor = (table, userId) => (isPoker(table) ? buildPokerView(table, userId) : buildView(table, userId));
+const INVITE_BYTES = 6; // 8 base64url characters
 /** Teen-Patti-only actions: refused before any Teen-Patti-only part of the table is touched. */
 const teenPattiOnly = (table) => {
   if (isPoker(table)) throw new Error(NOT_AT_POKER);
@@ -67,6 +69,7 @@ const unavailableGoogle = async () => { throw Object.assign(new Error('Google si
 export async function createApp({
   dbPath = 'data/teenpatti.db', port = 3000, host = '0.0.0.0', timing, dealersDir = 'data/dealers',
   verifyGoogle = unavailableGoogle, googleClientId = null, adminEmails = [], now = Date.now, trustProxy = false, dashTiming = {},
+  razorpay = null, vipPlanId = null, donateUrl = null, publicUrl = null,
 } = {}) {
   const db = openDb(dbPath);
   const images = createImageStore(dealersDir);
@@ -157,6 +160,8 @@ export async function createApp({
   }
 
   const signInLimit = createRateLimit({ limit: 20, windowMs: 60_000 }); // per IP
+  const webhookLimit = createRateLimit({ limit: 300, windowMs: 60_000 }); // per IP: junk from one address can't block Razorpay's
+  const buyLimit = createRateLimit({ limit: 10, windowMs: 60_000 }); // per player: each one asks Razorpay for a link
   const SIGN_IN = { '/api/google': googleSignIn, '/api/google/create': googleCreate, '/api/google/link': googleLink };
 
   async function api(req, res, path) {
@@ -249,7 +254,7 @@ export async function createApp({
   async function serveStatic(req, res, path) {
     let rel;
     try { rel = decodeURIComponent(path); } catch { rel = '/'; }
-    if (rel === '/' || rel === '/admin' || /^\/(t|poker)\/\d+$/.test(rel)) rel = '/index.html';
+    if (rel === '/' || rel === '/admin' || rel === '/shop' || /^\/(t|poker)\/\d+$/.test(rel)) rel = '/index.html';
     else if (Object.hasOwn(PAGES, rel)) rel = PAGES[rel];
     const file = SHARED[rel] ?? normalize(join(PUBLIC_DIR, rel));
     if (!SHARED[rel] && (!file.startsWith(PUBLIC_DIR) || file.includes(`${sep}..`))) { res.writeHead(404); return res.end('Not found'); }
@@ -262,6 +267,94 @@ export async function createApp({
       res.end('Not found');
     }
   }
+
+  // ---------- shop: Razorpay webhook ----------
+  const WEBHOOK_MAX = 64 * 1024;
+  const readRaw = (req) => new Promise((resolve, reject) => {
+    const parts = [];
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > WEBHOOK_MAX) { reject(new Error('Body too large')); req.destroy(); } else parts.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(parts)));
+    req.on('error', reject);
+  });
+  /** A player's look or items changed: their `me`, and their seat wherever they sit (see lookChanged below). */
+  const lookChanged = (userId) => {
+    lookCache.delete(userId);
+    sendMe(userId);
+    const t = registry.seatedTableOf(userId);
+    if (t) broadcastState(t.id);
+  };
+  async function razorpayWebhook(req, res) {
+    if (!webhookLimit.hit(clientIp(req, trustProxy))) { req.resume(); return json(res, 429, { error: 'Slow down' }); }
+    let raw;
+    try { raw = await readRaw(req); } catch (e) { return json(res, 400, { error: e.message }); }
+    // The signature is over the exact bytes received: check it before parsing anything.
+    if (!razorpay.verify(raw, req.headers['x-razorpay-signature'])) return json(res, 400, { error: 'Bad signature' });
+    let body;
+    try { body = JSON.parse(raw.toString('utf8')); } catch { return json(res, 400, { error: 'Bad JSON' }); }
+    const eventId = String(req.headers['x-razorpay-event-id'] ?? '');
+    const after = []; // pushes to players: only once everything is saved
+    try {
+      // The event id and every change it makes are saved together: if anything fails, nothing is kept and Razorpay's retry runs it again.
+      const repeat = db.atomically(() => {
+        if (eventId && db.seenEvent(eventId)) return true;
+        handleRazorpayEvent(body, after);
+        return false;
+      });
+      if (repeat) return json(res, 200, { ok: true, repeat: true });
+    } catch (e) {
+      console.error('[teen-patti] Razorpay webhook failed', e);
+      return json(res, 500, { error: 'Something went wrong' }); // Razorpay retries
+    }
+    for (const fn of after) fn();
+    return json(res, 200, { ok: true });
+  }
+  function handleRazorpayEvent({ event, payload } = {}, after) {
+    if (typeof event !== 'string' || !payload || typeof payload !== 'object') return;
+    const entity = (k) => payload[k]?.entity ?? null;
+    if (event === 'payment_link.paid') {
+      const link = entity('payment_link');
+      const r = link && db.markPaid(link.id, entity('payment')?.id ?? null);
+      if (!r) return console.warn('[teen-patti] Razorpay: payment for an unknown link', link?.id);
+      if (!r.fresh || !r.payment.item) return;
+      const uid = r.payment.userId;
+      if (db.grant(uid, r.payment.item, 'purchase', r.payment.id)) {
+        after.push(() => {
+          lookChanged(uid);
+          if (online.has(uid)) io.to(`user:${uid}`).emit('toast', { text: `Thanks! ${CATALOG[r.payment.item]?.name ?? 'Your item'} is yours.` });
+        });
+      } else {
+        console.warn(`[teen-patti] Razorpay: payment ${r.payment.id} paid but not granted (deleted account or already owned) — consider a refund`);
+      }
+    } else if (event === 'refund.processed') {
+      const p = db.markRefunded(entity('refund')?.payment_id);
+      if (p) after.push(() => lookChanged(p.userId));
+      else console.warn('[teen-patti] Razorpay: refund for a payment not paid here yet', entity('refund')?.payment_id);
+    } else if (event.startsWith('subscription.')) {
+      const sub = entity('subscription');
+      if (!sub) return;
+      if (sub.plan_id !== vipPlanId) return console.warn('[teen-patti] Razorpay: subscription to another plan', sub.id, sub.plan_id);
+      const user = db.getUserByVipSub(sub.id) ?? db.getUser(Number(sub.notes?.userId));
+      if (!user) return console.warn('[teen-patti] Razorpay: subscription for an unknown player', sub.id);
+      const pay = entity('payment');
+      if (event === 'subscription.charged' && pay?.id) db.recordVipCharge(user.id, pay.amount, pay.id); // recorded even for a deleted account: the owner may owe a refund
+      if (user.deletedAt) return console.warn(`[teen-patti] Razorpay: subscription ${sub.id} event for a deleted account — check it is cancelled`);
+      if (event === 'subscription.activated' || event === 'subscription.charged') {
+        db.clearVipPending(sub.id);
+        if (sub.current_end) db.setVip(user.id, Math.max(db.vipUntil(user.id) ?? 0, sub.current_end * 1000 + VIP.graceMs), sub.id);
+      } else {
+        db.clearVipPending(sub.id); // halted / cancelled / completed: vip_until stays, so the paid time runs out by itself
+      }
+      after.push(() => lookChanged(user.id));
+    }
+  }
+  const shopOpen = () => { if (!razorpay) throw new Error('The shop is closed'); };
+  const isVip = (userId) => (db.vipUntil(userId) ?? 0) > now();
+  /** Where Razorpay sends the player back to after paying. */
+  const backTo = (socket) => publicUrl ?? `https://${socket.handshake.headers.host}`;
 
   let draining = false; // set once a restart is on its way: health check turns 503
   const server = http.createServer((req, res) => {
@@ -276,7 +369,8 @@ export async function createApp({
       return json(res, 429, { error: 'Slow down' });
     }
     if (req.method === 'POST' && (path === '/api/logout' || Object.hasOwn(SIGN_IN, path))) return api(req, res, path);
-    if (req.method === 'GET' && path === '/api/config') return json(res, 200, { googleClientId });
+    if (req.method === 'GET' && path === '/api/config') return json(res, 200, { googleClientId, shop: !!razorpay, vip: !!(razorpay && vipPlanId), donateUrl });
+    if (req.method === 'POST' && path === '/api/razorpay/webhook' && razorpay) return razorpayWebhook(req, res);
     const up = req.method === 'POST' && /^\/api\/admin\/dealers\/(\d+)\/levels\/(\d+)$/.exec(path);
     if (up) return uploadDealerImage(req, res, up);
     if (path.startsWith('/dealer-img/')) {
@@ -313,7 +407,10 @@ export async function createApp({
     if (!trendsCache || now() - trendsCache.at >= DASH.trendsMs / 2) trendsCache = { at: now(), data: computeTrends(db, now()) };
     return trendsCache.data;
   };
-  const liveNow = () => liveStats.snapshot({ online: online.size, registry, maxTables: MAX_TABLES, alerts: watchlist.list() });
+  const liveNow = () => ({
+    ...liveStats.snapshot({ online: online.size, registry, maxTables: MAX_TABLES, alerts: watchlist.list() }),
+    revenueToday: razorpay ? db.revenueSince(startOfDay(now())) : null, // one indexed sum over today's payments
+  });
   const dashWatchers = () => io.sockets.adapter.rooms.get('dash')?.size ?? 0;
   const dashTimers = { live: null, trends: null, sample: null, firstSample: null };
   const pushLive = () => { if (dashWatchers()) io.to('dash').emit('admin:dash:live', liveNow()); };
@@ -383,8 +480,29 @@ export async function createApp({
   };
   const meFor = (id) => {
     const u = db.getUser(id);
-    return u && { ...publicUser(u), chips: liveChips(u), tableId: registry.seatedTableOf(id)?.id ?? null };
+    const vipUntil = db.vipUntil(id);
+    return u && {
+      ...publicUser(u), chips: liveChips(u), tableId: registry.seatedTableOf(id)?.id ?? null,
+      look: db.getLook(id), owned: db.owned(id), vip: (vipUntil ?? 0) > now(), vipUntil,
+    };
   };
+  // ---------- looks: what others see of a player (card back, badge, VIP star); never read by the game ----------
+  const lookCache = new Map(); // userId -> { cardBack, avatar, vip, vipUntil }
+  const seatLook = (userId) => {
+    let l = lookCache.get(userId);
+    if (!l) {
+      const { cardBack, avatar } = db.getLook(userId);
+      l = { cardBack, avatar, vipUntil: db.vipUntil(userId) ?? 0 };
+      lookCache.set(userId, l);
+    }
+    return { cardBack: l.cardBack, badge: l.avatar ? CATALOG[itemOf('avatar', l.avatar)]?.name ?? null : null, vip: l.vipUntil > now() };
+  };
+  /** The table as this viewer may see it, with each seated player's look. */
+  const stateFor = (table, viewerId) => {
+    const v = viewFor(table, viewerId);
+    return { ...v, seats: v.seats.map((s) => (s ? { ...s, look: seatLook(s.userId) } : s)) };
+  };
+  const lobbyRowsFor = (rows, userId) => rows.filter((r) => !r.private || r.createdBy === userId);
   const sendMe = (userId) => {
     if (online.has(userId)) io.to(`user:${userId}`).emit('me', meFor(userId));
   };
@@ -456,7 +574,7 @@ export async function createApp({
     const views = new Map(); // userId -> view: two tabs of one player share it
     for (const s of watchers.get(tableId) ?? []) {
       const uid = s.data.userId;
-      if (!views.has(uid)) views.set(uid, viewFor(table, uid));
+      if (!views.has(uid)) views.set(uid, stateFor(table, uid));
       s.emit('state', views.get(uid));
     }
     const seated = table.seatedUserIds();
@@ -514,7 +632,11 @@ export async function createApp({
       if (json === lobbyJson) return;
       lobbyJson = json;
       lobbySentAt = Date.now();
-      io.to('lobby').emit('lobby', rows);
+      if (!rows.some((r) => r.private)) return io.to('lobby').emit('lobby', rows);
+      for (const s of io.sockets.adapter.rooms.get('lobby') ?? []) { // a private table shows only to its creator
+        const sock = io.sockets.sockets.get(s);
+        if (sock) sock.emit('lobby', lobbyRowsFor(rows, sock.data.userId));
+      }
     }, Math.max(0, lobbySentAt + LOBBY_GAP_MS - Date.now()));
   });
   // Hands whose result couldn't be written: each such table stays paused until an admin's Resume saves it.
@@ -620,7 +742,12 @@ export async function createApp({
       const reply = typeof ack === 'function' ? ack : () => {};
       if (!eventLimit.hit('all')) return reply({ ok: false, error: 'Slow down' });
       try {
-        reply({ ok: true, ...(fn(payload ?? {}) ?? {}) });
+        const r = fn(payload ?? {});
+        if (r && typeof r.then === 'function') { // the shop's handlers wait on Razorpay
+          r.then((v) => reply({ ok: true, ...(v ?? {}) }), (e) => reply({ ok: false, error: e.message }));
+          return;
+        }
+        reply({ ok: true, ...(r ?? {}) });
       } catch (e) {
         reply({ ok: false, error: e.message });
       }
@@ -653,28 +780,38 @@ export async function createApp({
       return t;
     };
 
-    on('table:open', ({ tableId }) => {
+    on('table:open', ({ tableId, invite }) => {
       const tid = Number(tableId);
       const table = registry.get(tid);
       if (!table) throw new Error('That table has closed');
+      // A private table: the same answer as a closed one, so ids can't be probed.
+      const priv = registry.privacyOf(tid);
+      const mine = priv?.createdBy === id;
+      if (priv && !mine && invite !== priv.invite && registry.seatedTableOf(id) !== table && !db.getUser(id)?.isAdmin) {
+        throw new Error('That table has closed');
+      }
       unwatch();
       socket.leave('lobby');
       socket.join(`table:${tid}`);
       socket.data.tableId = tid;
       if (!watchers.has(tid)) watchers.set(tid, new Set());
       watchers.get(tid).add(socket);
-      socket.emit('state', viewFor(table, id));
+      socket.emit('state', stateFor(table, id));
+      if (mine) return { invite: priv.invite };
     });
     on('lobby:open', () => {
       unwatch();
       socket.join('lobby');
       const modes = db.getEnabledModes().map((mid) => ({ id: mid, name: modeById(mid).name }));
-      return { tables: registry.list(), modes };
+      return { tables: lobbyRowsFor(registry.list(), id), modes };
     });
-    on('table:create', ({ game, name, modeId, boot }) => {
+    on('table:create', ({ game, name, modeId, boot, private: priv }) => {
       // It would deal hands while every other table is paused for the restart.
       if (draining) throw new Error('Server restarting — try again in a minute');
-      return { tableId: registry.create({ game, name, modeId, boot, createdBy: id }) };
+      const vip = isVip(id);
+      if (priv && !vip) throw new Error('Private tables are for VIP members');
+      const invite = priv ? randomBytes(INVITE_BYTES).toString('base64url') : null;
+      return { tableId: registry.create({ game, name, modeId, boot, createdBy: id, invite, maxOwn: vip ? 2 : 1 }) };
     });
 
     on('sit', ({ seat, tableId }) => {
@@ -729,7 +866,7 @@ export async function createApp({
       table.placeSideBet(id, u.username, u.chips, seat, amount); // not seated, so the saved balance is theirs to bet
     });
     on('react', ({ emoji }) => {
-      if (!REACTIONS.includes(emoji)) throw new Error('Unknown reaction');
+      if (!REACTIONS.includes(emoji) && !(PACK_REACTIONS.includes(emoji) && db.owned(id).includes(PACK_ITEM))) throw new Error('Unknown reaction');
       const table = teenPattiOnly(seatedAt());
       const seat = table.seatOf(id);
       const now = Date.now();
@@ -894,13 +1031,23 @@ export async function createApp({
     on('account:logoutAll', () => {
       setImmediate(() => signOutEverywhere(id)); // after the ack goes out
     });
-    on('account:delete', ({ confirm }) => {
+    on('account:delete', async ({ confirm }) => {
       const u = db.getUser(id);
       if (String(confirm ?? '').trim().toLowerCase() !== u.username.toLowerCase()) throw new Error('Type your username to confirm');
       if (registry.seatedTableOf(id)) throw new Error('Stand up first');
       // Stood up mid-hand, or a side-bet still open: that hand would still move their chips.
       if (hasAnySeat(id) || registry.sideBetTableOf(id)) throw new Error('Wait for your hand to finish');
       if (hasUnsavedHand(id)) throw new Error('Your last hand is still being saved — try again in a moment');
+      // A VIP subscription would keep charging a deleted account: end it first.
+      const subId = db.vipSubOf(id);
+      if (razorpay && subId && (isVip(id) || db.vipPending(id))) {
+        try {
+          await razorpay.cancelSubscription(subId);
+        } catch {
+          throw new Error('Couldn\'t cancel your VIP — try again in a minute');
+        }
+      }
+      if (registry.seatedTableOf(id) || hasAnySeat(id)) throw new Error('Stand up first'); // they sat down while we waited on Razorpay
       db.deleteAccount(id);
       broadcastLeaderboard();
       setImmediate(() => io.in(`user:${id}`).disconnectSockets(true));
@@ -963,6 +1110,65 @@ export async function createApp({
     on('admin:dash:unwatch', () => {
       socket.leave('dash');
       dashStopIfEmpty();
+    });
+    // ---------- shop ----------
+    on('shop:catalog', () => ({
+      open: !!razorpay, vip: !!(razorpay && vipPlanId), vipPrice: VIP.price, items: Object.values(CATALOG),
+      owned: db.owned(id), look: db.getLook(id), vipUntil: db.vipUntil(id),
+    }));
+    on('shop:buy', async ({ item }) => {
+      shopOpen();
+      const entry = CATALOG[item];
+      if (!entry) throw new Error('No such item');
+      if (db.owned(id).includes(item)) throw new Error('You already have that');
+      const open = db.openPaymentFor(id, item); // a link from a minute ago (another tab, a back button): the same one
+      if (open) return { url: open };
+      if (!buyLimit.hit(id)) throw new Error('Slow down');
+      const paymentId = db.createPayment({ userId: id, kind: 'item', item, amount: entry.price });
+      const link = await razorpay.paymentLink({
+        amount: entry.price, description: entry.name, referenceId: paymentId, userId: id, callbackUrl: `${backTo(socket)}/shop?paid=${paymentId}`,
+      });
+      db.setPaymentRef(paymentId, link.id, link.shortUrl);
+      return { url: link.shortUrl };
+    });
+    on('shop:vip', async () => {
+      shopOpen();
+      if (!vipPlanId) throw new Error('VIP is not available');
+      if (isVip(id)) throw new Error('You are already VIP');
+      const pending = db.vipPending(id); // not paid yet: the same link, never a second subscription
+      if (pending) return { url: pending.url };
+      if (!buyLimit.hit(id)) throw new Error('Slow down');
+      const sub = await razorpay.subscription({ planId: vipPlanId, userId: id });
+      db.setVipPending(id, sub.id, sub.shortUrl);
+      return { url: sub.shortUrl };
+    });
+    on('shop:vip:cancel', async () => {
+      shopOpen();
+      const subId = db.vipSubOf(id);
+      if (!subId || !isVip(id)) throw new Error('You are not VIP');
+      await razorpay.cancelSubscription(subId, { atCycleEnd: true }); // the month already paid for stays
+      return { until: db.vipUntil(id) };
+    });
+    on('shop:equip', ({ kind, value }) => {
+      if (!LOOK_SLOTS.includes(kind)) throw new Error('You don\'t have that');
+      const v = value ?? DEFAULT_LOOK[kind];
+      if (v !== DEFAULT_LOOK[kind] && !db.owned(id).includes(itemOf(kind, v))) throw new Error('You don\'t have that');
+      db.setLook(id, { ...db.getLook(id), [kind]: v });
+      lookChanged(id);
+    });
+    on('admin:payments', () => {
+      requireAdmin(socket);
+      return { payments: db.recentPayments(50) };
+    });
+    on('admin:grant', ({ userId, item }) => {
+      requireAdmin(socket);
+      if (!db.grant(Number(userId), item, 'gift')) throw new Error('Can\'t give that');
+      lookChanged(Number(userId));
+    });
+    on('admin:revoke', ({ userId, item }) => {
+      requireAdmin(socket);
+      db.revoke(Number(userId), item);
+      lookChanged(Number(userId));
     });
     on('admin:dash:dismiss', ({ id: alertId }) => {
       requireAdmin(socket);

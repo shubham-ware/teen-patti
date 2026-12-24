@@ -19,7 +19,7 @@
     radial-gradient(circle at 50% 50%, rgba(255,220,140,.9) 0 9%, transparent 10%),
     repeating-linear-gradient(45deg, rgba(255,255,255,.13) 0 2px, transparent 2px 7px),
     repeating-linear-gradient(-45deg, rgba(255,255,255,.13) 0 2px, transparent 2px 7px),
-    linear-gradient(135deg, #8f1022, #4a0612);
+    linear-gradient(135deg, var(--back-a, #8f1022), var(--back-b, #4a0612)); /* shop card backs set these (shop.css) */
   border: calc(var(--w) * .05) solid #f7ecd2;
 }
 .face.front {

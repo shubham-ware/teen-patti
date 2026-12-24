@@ -109,5 +109,5 @@ test('PIN endpoints are gone; bad credentials and verifier outages pass their st
 
 test('/api/config gives the Google client id', async () => {
   const { base } = await start({ googleClientId: 'cid-123' });
-  assert.deepEqual(await (await fetch(`${base}/api/config`)).json(), { googleClientId: 'cid-123' });
+  assert.deepEqual(await (await fetch(`${base}/api/config`)).json(), { googleClientId: 'cid-123', shop: false, vip: false, donateUrl: null });
 });

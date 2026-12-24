@@ -1,5 +1,6 @@
 import { tablePath } from './route.js';
 import { filterTables, lobbyFilters } from './lobby-list.js';
+import { toast } from './fx.js';
 
 const $ = (id) => document.getElementById(id);
 const FILTER_KEY = 'tp-lobby-filter';
@@ -53,7 +54,7 @@ export function createLobby({ send, onOpenTable, getMe }) {
     b.innerHTML = '<span class="lr-mark" aria-hidden="true"></span><span class="lr-name"></span><span class="lr-game"></span>'
       + '<span class="lr-seats"></span><span class="lr-boot"></span><span class="lr-go" aria-hidden="true">›</span>';
     b.querySelector('.lr-mark').textContent = mine ? '●' : '';
-    b.querySelector('.lr-name').textContent = r.name;
+    b.querySelector('.lr-name').textContent = r.private ? `🔒 ${r.name}` : r.name; // a private table: only its creator sees it here
     b.querySelector('.lr-game').textContent = r.game === 'poker' ? `Poker · ${r.modeName}` : `Teen Patti · ${r.modeName}`;
     b.querySelector('.lr-seats').textContent = `${r.seated}/${r.maxSeats}`;
     b.querySelector('.lr-boot').textContent = r.game === 'poker' ? `blinds ${r.smallBlind}/${r.bigBlind}` : `boot ${r.boot}`;
@@ -104,6 +105,8 @@ export function createLobby({ send, onOpenTable, getMe }) {
     $('create-boot').value = '10';
     $('create-name').value = '';
     $('create-game').value = 'teenpatti';
+    $('create-private').checked = false;
+    $('create-private-label').hidden = !getMe()?.vip; // private tables are a VIP perk
     paintCreateGame();
     modal.hidden = false;
     if (matchMedia('(hover: hover)').matches) $('create-name').focus();
@@ -126,11 +129,14 @@ export function createLobby({ send, onOpenTable, getMe }) {
     submit.disabled = true;
     // send() shows the server's refusal (name length, one table each, too many tables) as a toast.
     const game = $('create-game').value;
-    const r = await send('table:create', { game, name: $('create-name').value, modeId: $('create-mode').value, boot: Number($('create-boot').value) });
+    const r = await send('table:create', {
+      game, name: $('create-name').value, modeId: $('create-mode').value, boot: Number($('create-boot').value), private: $('create-private').checked,
+    });
     submit.disabled = false;
     if (!r.ok) return;
     closeCreate();
     onOpenTable(tablePath(r.tableId, game));
+    if ($('create-private').checked) toast('Private table: copy its invite link from the ☰ menu');
   });
 
   return { show, hide, update };

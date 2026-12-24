@@ -1,0 +1,38 @@
+/* Shop: card backs, felts, badges, the shop sheet */
+
+/* Card backs: on a seat's cards ([data-back] on .spot-cards), on your own cards, and on shop swatches */
+[data-back="royal"] { --back-a: #2446b8; --back-b: #0b1a4d; }
+[data-back="emerald"] { --back-a: #13865a; --back-b: #053a24; }
+[data-back="midnight"] { --back-a: #2b2b45; --back-b: #08080f; }
+[data-back="gold"] { --back-a: #d4aa45; --back-b: #6e4f12; }
+
+/* Felts: only on your own screen (body[data-felt]) and on swatches */
+body[data-felt="royal"] .felt, .sw-felt[data-felt="royal"] { --felt: #2457b8; --felt-mid: #173c86; --felt-dark: #0b1f4d; }
+body[data-felt="burgundy"] .felt, .sw-felt[data-felt="burgundy"] { --felt: #8e2140; --felt-mid: #66142d; --felt-dark: #3a0a19; }
+body[data-felt="charcoal"] .felt, .sw-felt[data-felt="charcoal"] { --felt: #4a4f55; --felt-mid: #33373c; --felt-dark: #1b1d20; }
+body[data-felt="purple"] .felt, .sw-felt[data-felt="purple"] { --felt: #6a35a3; --felt-mid: #4b2378; --felt-dark: #26113f; }
+
+.shop-card { width: min(560px, 100%); max-height: min(86vh, 900px); overflow: auto; }
+.shop-dim { color: var(--ink-dim); font-size: .85rem; margin: 2px 0 8px; }
+.shop-note { background: rgba(232,194,106,.12); border: 1px solid var(--panel-line); border-radius: 10px; padding: 8px 12px; margin: 0 0 10px; }
+.shop-section, .shop-vip { margin-top: 16px; }
+.shop-section h3, .shop-vip h3 { margin: 0; color: var(--gold); font-size: 1rem; letter-spacing: .04em; }
+.shop-vip { border: 1px solid var(--panel-line); border-radius: 12px; padding: 12px; background: rgba(232,194,106,.06); }
+.shop-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.shop-item { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 10px; background: rgba(255,255,255,.04); }
+.shop-item.worn { outline: 1px solid var(--gold); }
+.shop-name { flex: 1; }
+.shop-card .btn-small { padding: .35em .8em; font-size: .82rem; }
+.shop-swatch { width: 34px; height: 46px; border-radius: 5px; flex: none; border: 2px solid #f7ecd2;
+  background: linear-gradient(135deg, var(--back-a, #8f1022), var(--back-b, #4a0612)); }
+.sw-felt { width: 46px; height: 34px; border: 0; border-radius: 8px;
+  background: radial-gradient(ellipse at 50% 50%, var(--felt, #0e7a43) 0%, var(--felt-mid, #0a5c32) 60%, var(--felt-dark, #064326) 100%); }
+
+.seat-badge { margin-right: .25em; }
+.vip-star { color: var(--gold); margin-left: .25em; }
+.create-private { display: flex; gap: 8px; align-items: center; font-size: .9rem; }
+.menu-pop .menu-link { display: block; padding: 10px 12px; border-radius: 8px; color: inherit; text-decoration: none; }
+.menu-pop .menu-link:hover { background: rgba(255,255,255,.08); }
+.react-pop { flex-wrap: wrap; max-width: 240px; }
+.admin-payments { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: .85rem; color: var(--ink-dim); }
+.admin-user .gift { max-width: 12em; }

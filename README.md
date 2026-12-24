@@ -29,7 +29,21 @@ with `PORT=4000`.
 | `TRUST_PROXY` | `1` on Railway: take the visitor's IP from `X-Forwarded-For` (rate limits) and send HSTS. |
 | `SENTRY_DSN` | Optional: report server errors to Sentry. |
 | `TZ` | The server's time zone, e.g. `Asia/Kolkata`. The owner dashboard's "today", daily charts and busiest hours use it. |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Turn the shop on (all three). Without them the shop is off and its webhook answers 404. Keep them out of git. |
+| `RAZORPAY_VIP_PLAN_ID` | Turns VIP on: the id of a monthly plan made in the Razorpay dashboard. |
+| `PUBLIC_URL` | The site's address, e.g. `https://teenpatti.example.com`: where Razorpay sends players back after paying. |
+| `DONATE_URL` | Optional: a Razorpay Payment Page (or any page) for **Support the game** in the ☰ menu. |
 | `DB_PATH`, `DEALERS_DIR`, `BACKUP_DIR` | Where the database, dealer pictures and daily backups go (defaults: on the Railway volume, or `data/`). |
+
+## Shop setup (Razorpay, once)
+
+Nothing is charged until you set this up. Do a quick legal/GST check before taking real money.
+
+1. Make a Razorpay account. Try everything with **test mode** keys first.
+2. **API keys:** Settings → API Keys → generate. Set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`.
+3. **Webhook:** Settings → Webhooks → add `https://<your site>/api/razorpay/webhook` with a secret of your choosing (set it as `RAZORPAY_WEBHOOK_SECRET`). Tick these events: `payment_link.paid`, `refund.processed`, `subscription.activated`, `subscription.charged`, `subscription.halted`, `subscription.cancelled`, `subscription.completed`.
+4. **VIP (optional):** Subscriptions → Plans → a monthly plan at the VIP price. Set its id as `RAZORPAY_VIP_PLAN_ID`.
+5. Set `PUBLIC_URL`, redeploy, and buy something in test mode: the item should appear in the shop a moment after paying.
 
 ## Google sign-in setup (once)
 
@@ -44,7 +58,7 @@ with `PORT=4000`.
 1. Railway → **New Project → Deploy from GitHub repo** → pick this repo. `railway.json` sets the build/start.
 2. On the service, **add a Volume** (any mount path, e.g. `/data`). The DB goes there automatically
    via `RAILWAY_VOLUME_MOUNT_PATH`; without a volume every deploy wipes all accounts and chips.
-3. **Variables:** `GOOGLE_CLIENT_ID`, `ADMIN_EMAILS`, `TRUST_PROXY=1`, `TZ` (e.g. `Asia/Kolkata`), and optionally `SENTRY_DSN`.
+3. **Variables:** `GOOGLE_CLIENT_ID`, `ADMIN_EMAILS`, `TRUST_PROXY=1`, `TZ` (e.g. `Asia/Kolkata`), and optionally `SENTRY_DSN`. For the shop, see **Shop setup** above.
 4. **Settings → Networking → Generate Domain** (or add your own), then add it to the Google client's origins.
 5. **Volume → Backups:** turn on scheduled backups. The server also writes a daily copy of the database to
    `backups/` on the volume and keeps the last 7, which covers bad writes but not a lost volume.
@@ -96,6 +110,16 @@ Pick **Poker** in the create form for a No-Limit Texas Hold'em table: the big bl
 - Sign in on as many devices as you like. A sign-in ends after 30 days unused. ☰ → **Log out everywhere** ends all of them.
 - ☰ → **Delete my account** (type your username to confirm; stand up first): your username, email, Google link and chips are removed; hands you played stay in the history without your name.
 - [Terms](public/terms.html) · [Privacy](public/privacy.html) (served at `/terms` and `/privacy`).
+
+## Shop
+
+Players open ☰ → **Shop**. Everything sold is looks or perks; **nothing gives chips, refills or an edge in a hand**, and the chip ledger never sees a payment.
+
+- **Card backs** (₹49): everyone sees them on your cards. **Table felts** (₹49): only you see yours. **Badges** (₹29): an emoji by your name at the table. **Party reactions** (₹29): 🎉 😎 🙏 💸.
+- **VIP** (₹149/month): private tables (hidden from the lobby, joined only with their invite link from ☰ → **Copy invite link**), two open tables instead of one, and a ★ by your name. VIP lasts until the paid month ends plus 3 days' grace; **Stop renewing** in the shop cancels the renewal at Razorpay (the paid month stays), and deleting the account cancels it at once. Buying again before paying reuses the same link, so nobody is billed twice.
+- Buy takes you to Razorpay's page and back. The item arrives when Razorpay's signed webhook does, usually within seconds. A refund made in the Razorpay dashboard takes the item back.
+- Prices live in `server/shop/catalog.js`.
+- **Admin:** Settings lists the latest 50 payments; each player has **Give** and **Take back** for any item (gifts, mistakes). The owner dashboard shows **revenue today** once the shop is on.
 
 ## Owner dashboard
 

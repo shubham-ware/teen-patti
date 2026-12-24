@@ -1,4 +1,5 @@
 import { cardEl, setCard, chipEl, fmt } from './cards.js';
+import { seatName, setBack } from './look.js';
 import { flyCardBack, flyChips, confetti, banner, speed, toast, floatEmoji } from './fx.js';
 import { sfx } from './sound.js';
 import { actionKey } from './action-key.js';
@@ -253,7 +254,7 @@ export function createTableView({ send, getMe = () => null, images = null, showL
     const av = q('.avatar');
     av.style.setProperty('--hue', hueOf(s.name));
     q('.ini').textContent = initials(s.name);
-    q('.name').textContent = isMe ? `${s.name} (you)` : s.name;
+    q('.name').textContent = seatName(s, isMe);
     setChips(q('.chips'), s.chips, v.phase === 'result');
     const kick = q('.kick-btn');
     kick.hidden = !(getMe()?.isAdmin && !isMe && !s.leaving && (!s.connected || s.sittingOut));
@@ -294,6 +295,7 @@ export function createTableView({ send, getMe = () => null, images = null, showL
     spot.hidden = !s.inHand;
     if (!s.inHand) return;
     const cardsBox = spot.querySelector('.spot-cards');
+    setBack(cardsBox, s);
     const shown = isMe ? (reveals[i] ?? null) : s.cards; // my own seen cards live in the hand area below
     cardsBox.hidden = isMe && !shown;
     cardsBox.classList.toggle('hide', dealing);

@@ -79,6 +79,7 @@ export function createDashboard({ send, onOpenTable, openSettings }) {
       stat(String(live.seated), 'seated'),
       stat(String(live.handsLastHour), 'hands in the last hour'),
     );
+    if (live.revenueToday != null) s.append(stat(`₹${(live.revenueToday / 100).toLocaleString('en-IN')}`, 'revenue today'));
 
     const floor = $('dash-floor');
     floor.replaceChildren();
