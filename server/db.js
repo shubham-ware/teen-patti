@@ -269,6 +269,12 @@ export function openDb(path = 'data/teenpatti.db', { now: clock = Date.now } = {
     seenEvent: (eventId) => q('INSERT OR IGNORE INTO webhook_events (event_id, received_at) VALUES (?, ?)').run(eventId, now()).changes === 0,
     recentPayments: (limit) => q(`SELECT p.*, u.username FROM payments p JOIN users u ON u.id = p.user_id ORDER BY p.id DESC LIMIT ?`)
       .all(limit).map((r) => ({ ...toPayment(r), username: r.username })),
+    /** A VIP renewal Razorpay charged: revenue only (VIP itself is vip_until). Once per provider payment. */
+    recordVipCharge: (userId, amount, providerPaymentId) => {
+      if (q('SELECT 1 FROM payments WHERE provider_payment_id = ?').get(providerPaymentId)) return;
+      q("INSERT INTO payments (user_id, kind, amount, provider_payment_id, status, created_at, paid_at) VALUES (?, 'vip', ?, ?, 'paid', ?, ?)")
+        .run(userId, amount, providerPaymentId, now(), now());
+    },
     revenueSince: (t) => q("SELECT COALESCE(SUM(amount), 0) AS n FROM payments WHERE status = 'paid' AND paid_at >= ?").get(t).n,
 
     countUsers: () => q('SELECT COUNT(*) AS n FROM users').get().n,
