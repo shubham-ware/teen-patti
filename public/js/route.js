@@ -8,5 +8,6 @@ export function parseRoute(pathname) {
   const t = /^\/(t|poker)\/(\d+)$/.exec(pathname);
   if (t) return { view: 'table', tableId: Number(t[2]), game: t[1] === 'poker' ? 'poker' : 'teenpatti' };
   if (pathname === '/admin') return { view: 'dashboard' };
+  if (pathname === '/shop') return { view: 'shop' }; // back from paying: the lobby with the shop open
   return { view: 'lobby' };
 }

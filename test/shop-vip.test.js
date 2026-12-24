@@ -67,8 +67,9 @@ test('a seat shows its player\'s card back, badge and VIP star to others; felt s
   await call(b, 'shop:equip', { kind: 'avatar', value: 'crown' });
   await call(b, 'shop:equip', { kind: 'felt', value: 'purple' });
   const seat = await until(() => a.latest?.seats[1]?.look?.cardBack === 'gold' && a.latest.seats[1]);
-  assert.deepEqual(seat.look, { cardBack: 'gold', avatar: 'crown', vip: true });
+  assert.deepEqual(seat.look, { cardBack: 'gold', badge: '👑', vip: true });
   await until(() => b.me?.look?.felt === 'purple');
   assert.equal(b.me.vip, true);
+  assert.deepEqual(b.me.owned.sort(), ['avatar:crown', 'cardBack:gold', 'felt:purple']);
   assert.ok(!JSON.stringify(a.latest).includes('purple'), 'others never see your felt');
 });

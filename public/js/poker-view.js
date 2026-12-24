@@ -1,4 +1,5 @@
 import { cardEl, setCard, chipEl, fmt } from './cards.js';
+import { seatName, setBack } from './look.js';
 import { flyCardBack, flyChips, confetti, banner, speed, toast } from './fx.js';
 import { actionText } from './poker-action-text.js';
 import { sfx } from './sound.js';
@@ -260,7 +261,7 @@ export function createPokerView({ send, getMe = () => null, onScreen = () => tru
 
     q('.avatar').style.setProperty('--hue', hueOf(s.name));
     q('.ini').textContent = initials(s.name);
-    q('.name').textContent = isMe ? `${s.name} (you)` : s.name;
+    q('.name').textContent = seatName(s, isMe);
     setChips(q('.chips'), s.chips, v.phase === 'result');
     spot.classList.toggle('mine', isMe);
     q('.dealer-btn').hidden = !s.isButton;
@@ -301,6 +302,7 @@ export function createPokerView({ send, getMe = () => null, onScreen = () => tru
     spot.hidden = !s.inHand;
     if (!s.inHand) return;
     const cardsBox = spot.querySelector('.spot-cards');
+    setBack(cardsBox, s);
     const shown = isMe ? null : s.cards; // my own cards are in the hand area below
     cardsBox.hidden = isMe;
     cardsBox.classList.toggle('hide', dealing);

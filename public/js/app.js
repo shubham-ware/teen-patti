@@ -11,6 +11,7 @@ import { createDealerImages } from './dealer-img.js';
 import { parseRoute, tablePath } from './route.js';
 import { createLobby } from './lobby.js';
 import { createDashboard } from './dashboard.js';
+import { createShop } from './shop.js';
 import { sfx, unlock, isMuted, setMuted } from './sound.js';
 
 const $ = (id) => document.getElementById(id);
@@ -49,6 +50,11 @@ const admin = createAdmin({ send, getMe: () => me, images, getToken: () => store
 const stats = createStats({ send });
 const lobby = createLobby({ send, getMe: () => me, onOpenTable: (path) => go(path) });
 const dash = createDashboard({ send, onOpenTable: (path) => go(path), openSettings: () => admin.open() });
+const shop = createShop({ send });
+/** What this server offers: the shop, VIP, a donate link (from /api/config). */
+let config = { shop: false, vip: false, donateUrl: null };
+fetch('/api/config').then((r) => r.json()).then((c) => { config = { ...config, ...c }; updateMenu(); }).catch(() => {});
+let invite = null; // { tableId, url }: the invite link of a private table you created, while you're at it
 
 // ---------- routes: / the lobby, /t/<id> a table, /admin the owner dashboard (admins) ----------
 let route = parseRoute(location.pathname);
@@ -75,7 +81,12 @@ async function openRoute() {
   }
   dash.hide();
   if (route.view === 'table') {
-    const r = await send('table:open', { tableId: route.tableId }); // a refusal is toasted: "That table has closed"
+    const code = new URLSearchParams(location.search).get('invite') ?? undefined; // a private table's invite link
+    const r = await send('table:open', { tableId: route.tableId, invite: code }); // a refusal is toasted: "That table has closed"
+    if (n === routeSeq && r.ok) {
+      invite = r.invite ? { tableId: route.tableId, url: `${location.origin}${location.pathname}?invite=${r.invite}` } : null;
+      updateMenu();
+    }
     if (n === routeSeq && !r.ok && r.error === 'That table has closed') {
       history.replaceState(null, '', '/');
       openRoute();
@@ -83,6 +94,12 @@ async function openRoute() {
     return;
   }
   showLobbyScreen();
+  if (route.view === 'shop') { // back from Razorpay: the item arrives with their webhook, a moment later
+    const paid = new URLSearchParams(location.search).has('paid');
+    history.replaceState(null, '', '/');
+    route = parseRoute('/');
+    shop.open(paid ? 'Thanks! Your purchase shows up here in a moment.' : undefined);
+  }
   const r = await send('lobby:open');
   if (n !== routeSeq || !r.ok) return;
   lobby.show(r.tables, r.modes);
@@ -332,6 +349,12 @@ function connect(token) {
     $('m-admin').hidden = !m.isAdmin;
     $('menu-who').textContent = m.username;
     $('m-dash').hidden = !m.isAdmin;
+    // Your looks: your felt (only you see it) and your own card backs.
+    document.body.dataset.felt = m.look?.felt ?? 'green';
+    for (const id of ['my-cards', 'pk-my-cards']) $(id).dataset.back = m.look?.cardBack ?? 'classic';
+    for (const b of document.querySelectorAll('.pack-reaction')) b.hidden = !m.owned?.includes('reactions:party');
+    updateMenu();
+    shop.refresh();
     if (route.view === 'dashboard' && !dash.isOpen()) openRoute(); // now we know whether they may see it
     if (!m.isAdmin && dash.isOpen()) go('/');
     renderBoard();
@@ -459,6 +482,11 @@ function updateMenu() {
   $('m-tip').hidden = !view || !tp || !view.dealer; // no dealer uploaded: nobody to tip
   $('m-levels').hidden = !!view && (!tp || !view.dealer);
   $('m-sitout').hidden = !s;
+  $('m-shop').hidden = !(config.shop || me?.owned?.length); // with the shop closed, still somewhere to wear what you own
+  $('m-invite').hidden = !(invite && tableOnScreen === invite.tableId);
+  const donate = $('m-donate');
+  donate.hidden = !config.donateUrl;
+  if (config.donateUrl) donate.href = config.donateUrl;
   paintModeItem();
   if (s) $('m-sitout').textContent = s.sittingOut ? "I'm back — deal me in" : 'Sit out next hands';
 }
@@ -526,6 +554,15 @@ function adminButton() {
 $('btn-admin').addEventListener('click', adminButton);
 $('m-admin').addEventListener('click', adminButton);
 $('m-dash').addEventListener('click', () => go('/admin'));
+$('m-shop').addEventListener('click', () => shop.open());
+$('m-invite').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(invite.url);
+    toast('Invite link copied — anyone with it can join');
+  } catch {
+    toast(invite.url); // no clipboard (http, old browser): show it to copy by hand
+  }
+});
 $('m-board').addEventListener('click', () => drawer.classList.add('open'));
 
 // Phones in portrait: the 😀 button sits beside your own seat at the bottom instead of in the top bar.

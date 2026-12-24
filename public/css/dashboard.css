@@ -5,7 +5,7 @@
 .dash-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .dash-panel { background: var(--panel); border: 1px solid var(--panel-line); border-radius: 12px; padding: 12px 14px; min-width: 0; }
 .dash-panel h2 { margin: 0 0 8px; font-size: .78rem; letter-spacing: .12em; text-transform: uppercase; color: var(--gold); font-weight: 600; }
-.dash-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.dash-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .dash-stat b { display: block; font-size: 1.7rem; color: var(--gold); font-variant-numeric: tabular-nums; }
 .dash-stat span, .dash-dim { color: var(--ink-dim); font-size: .85rem; }
 .dash-line { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; padding: 3px 0; }

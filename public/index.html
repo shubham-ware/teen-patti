@@ -8,6 +8,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>♠</text></svg>">
   <link rel="stylesheet" href="/css/ui.css">
   <link rel="stylesheet" href="/css/dashboard.css">
+  <link rel="stylesheet" href="/css/shop.css">
   <link rel="stylesheet" href="/css/cards.css">
   <link rel="stylesheet" href="/css/table.css">
   <link rel="stylesheet" href="/css/poker.css">
@@ -64,6 +65,10 @@
             <button data-emoji="😂" aria-label="Laughing">😂</button>
             <button data-emoji="😱" aria-label="Shocked">😱</button>
             <button data-emoji="🔥" aria-label="Fire">🔥</button>
+            <button data-emoji="🎉" aria-label="Party" class="pack-reaction" hidden>🎉</button>
+            <button data-emoji="😎" aria-label="Cool" class="pack-reaction" hidden>😎</button>
+            <button data-emoji="🙏" aria-label="Thanks" class="pack-reaction" hidden>🙏</button>
+            <button data-emoji="💸" aria-label="Money" class="pack-reaction" hidden>💸</button>
           </div>
         </div>
         <button class="icon-btn" id="btn-sound" title="Sound on/off" aria-label="Toggle sound">🔊</button>
@@ -76,6 +81,8 @@
             <button id="m-stats">My stats</button>
             <button id="m-board" class="narrow-only">Leaderboard</button>
             <button id="m-sound" class="narrow-only">Sound: on</button>
+            <button id="m-shop" hidden>Shop</button>
+            <button id="m-invite" hidden>Copy invite link</button>
             <button id="m-dash" hidden>Dashboard</button>
             <button id="m-admin" class="narrow-only" hidden>Admin panel</button>
             <button id="m-mode" hidden>Change mode</button>
@@ -85,6 +92,7 @@
             <button id="m-stand">Leave seat</button>
             <button id="m-logout">Log out</button>
             <button id="m-logout-all">Log out everywhere</button>
+            <a id="m-donate" class="menu-link" href="#" target="_blank" rel="noopener" hidden>Support the game ♥</a>
             <button id="m-delete">Delete my account</button>
           </div>
         </div>
@@ -246,6 +254,18 @@
     </div>
   </div>
 
+  <div class="modal" id="shop-modal" hidden>
+    <div class="modal-card shop-card" role="dialog" aria-label="Shop">
+      <div class="admin-head">
+        <h2>Shop</h2>
+        <button class="icon-btn" id="shop-close" aria-label="Close">✕</button>
+      </div>
+      <p class="shop-note" id="shop-note-top" hidden></p>
+      <p class="shop-dim">Looks and perks only: nothing here buys chips or helps you win. Paid on Razorpay's page.</p>
+      <div id="shop-body"></div>
+    </div>
+  </div>
+
   <div class="modal" id="delete-modal" hidden>
     <div class="modal-card delete-card" role="dialog" aria-label="Delete my account">
       <div class="admin-head">
@@ -289,6 +309,7 @@
       <label id="create-mode-label">Starting mode
         <select id="create-mode"></select>
       </label>
+      <label class="create-private" id="create-private-label" hidden><input type="checkbox" id="create-private"> Private — only people with the invite link can join (VIP)</label>
       <label id="create-boot-label">Boot
         <select id="create-boot">
           <option>10</option><option>50</option><option>100</option><option>500</option><option>1000</option>
@@ -339,6 +360,9 @@
       </div>
       <h3>Players</h3>
       <div class="admin-users" id="admin-users"></div>
+      <h3>Payments</h3>
+      <p class="hint">The latest 50. Refunds are made in the Razorpay dashboard; the item goes away when Razorpay confirms it.</p>
+      <ul class="admin-payments" id="admin-payments"></ul>
       <h3 class="tp-only">Dealers</h3>
       <div class="admin-dealers tp-only" id="admin-dealers">
         <p class="dealer-shift-line" id="dealer-shift-line"></p>

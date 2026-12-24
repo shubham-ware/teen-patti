@@ -136,3 +136,10 @@ test('a payment for a deleted account is recorded but grants nothing', async () 
   assert.deepEqual(app.db.owned(id), []);
   assert.equal(app.db.recentPayments(1)[0].status, 'paid');
 });
+
+test('GET /shop serves the page (Razorpay sends players back there)', async () => {
+  const { base } = await start();
+  const r = await fetch(`${base}/shop?paid=3`);
+  assert.equal(r.status, 200);
+  assert.match(await r.text(), /<!DOCTYPE html>/i);
+});

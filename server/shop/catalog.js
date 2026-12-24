@@ -4,7 +4,7 @@ const DAY_MS = 24 * 60 * 60_000;
 
 const items = [
   ['cardBack', 'royal', 'Royal blue', 4900],
-  ['cardBack', 'crimson', 'Crimson', 4900],
+  ['cardBack', 'emerald', 'Emerald', 4900], // the free card back is already crimson
   ['cardBack', 'midnight', 'Midnight', 4900],
   ['cardBack', 'gold', 'Gold leaf', 4900],
   ['felt', 'royal', 'Royal blue felt', 4900],

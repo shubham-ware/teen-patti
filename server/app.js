@@ -254,7 +254,7 @@ export async function createApp({
   async function serveStatic(req, res, path) {
     let rel;
     try { rel = decodeURIComponent(path); } catch { rel = '/'; }
-    if (rel === '/' || rel === '/admin' || /^\/(t|poker)\/\d+$/.test(rel)) rel = '/index.html';
+    if (rel === '/' || rel === '/admin' || rel === '/shop' || /^\/(t|poker)\/\d+$/.test(rel)) rel = '/index.html';
     else if (Object.hasOwn(PAGES, rel)) rel = PAGES[rel];
     const file = SHARED[rel] ?? normalize(join(PUBLIC_DIR, rel));
     if (!SHARED[rel] && (!file.startsWith(PUBLIC_DIR) || file.includes(`${sep}..`))) { res.writeHead(404); return res.end('Not found'); }
@@ -464,7 +464,7 @@ export async function createApp({
     const vipUntil = db.vipUntil(id);
     return u && {
       ...publicUser(u), chips: liveChips(u), tableId: registry.seatedTableOf(id)?.id ?? null,
-      look: db.getLook(id), vip: (vipUntil ?? 0) > now(), vipUntil,
+      look: db.getLook(id), owned: db.owned(id), vip: (vipUntil ?? 0) > now(), vipUntil,
     };
   };
   // ---------- looks: what others see of a player (card back, badge, VIP star); never read by the game ----------
@@ -476,7 +476,7 @@ export async function createApp({
       l = { cardBack, avatar, vipUntil: db.vipUntil(userId) ?? 0 };
       lookCache.set(userId, l);
     }
-    return { cardBack: l.cardBack, avatar: l.avatar, vip: l.vipUntil > now() };
+    return { cardBack: l.cardBack, badge: l.avatar ? CATALOG[itemOf('avatar', l.avatar)]?.name ?? null : null, vip: l.vipUntil > now() };
   };
   /** The table as this viewer may see it, with each seated player's look. */
   const stateFor = (table, viewerId) => {

@@ -13,6 +13,7 @@ export function createAdmin({ send, getMe, images, getToken }) {
   const MAIN = 1;
   let tableId = MAIN; // the table the panel is working on; nothing is remembered across reloads
   let tableNames = new Map();
+  let shopItems = []; // the catalog, for Give / Take back
 
   function fillForm(f, values) {
     // leave a field alone while it is being edited, so a background refresh doesn't eat the typing
@@ -72,7 +73,9 @@ export function createAdmin({ send, getMe, images, getToken }) {
     if (!r.tables.some((t) => t.id === tableId)) tableId = MAIN;
     renderPicker(r.tables);
     $('admin-paused').hidden = r.paused !== 'saveFailed';
+    if (!shopItems.length) shopItems = (await send('shop:catalog')).items ?? [];
     renderUsers(r.users);
+    refreshPayments();
     paintGame(r.table.game === 'poker');
     renderModes(r.modes ?? [], r.table.game === 'poker');
     if (r.table.game !== 'poker' && !$('dealer-list').contains(document.activeElement) && !$('dealer-list').querySelector('.dealer-confirm')) refreshDealers(); // don't wipe an edit or a pending delete
@@ -82,6 +85,27 @@ export function createAdmin({ send, getMe, images, getToken }) {
 
 
   // ---------- dealers ----------
+  async function refreshPayments() {
+    const r = await send('admin:payments');
+    const box = $('admin-payments');
+    box.replaceChildren();
+    if (!r.ok) return;
+    if (!r.payments.length) {
+      const li = document.createElement('li');
+      li.className = 'hint';
+      li.textContent = 'No payments yet.';
+      box.appendChild(li);
+    }
+    const names = new Map(shopItems.map((i) => [i.id, i.name]));
+    for (const p of r.payments) {
+      const li = document.createElement('li');
+      const when = new Date(p.paidAt ?? p.createdAt).toLocaleString();
+      const what = p.kind === 'vip' ? 'VIP month' : (names.get(p.item) ?? p.item);
+      li.textContent = `${when} · ${p.username} · ${what} · ₹${(p.amount / 100).toLocaleString('en-IN')} · ${p.status}`;
+      box.appendChild(li);
+    }
+  }
+
   async function refreshDealers(payload) {
     const asked = tableId;
     const r = payload ?? await send('admin:dealers', { tableId: asked });
@@ -268,7 +292,25 @@ export function createAdmin({ send, getMe, images, getToken }) {
           <button class="btn btn-ghost adm">${u.isAdmin ? 'Remove admin' : 'Make admin'}</button>
           ${u.seated && u.id !== me?.id ? '<button class="btn btn-red kick">Remove from seat</button>' : ''}
           ${u.isAdmin ? '' : `<button class="btn ${u.banned ? 'btn-ghost' : 'btn-red'} ban">${u.banned ? 'Unban' : 'Ban'}</button>`}
+          <select class="gift" aria-label="Shop item"></select>
+          <button class="btn btn-ghost give">Give</button>
+          <button class="btn btn-ghost take">Take back</button>
         </div>`;
+      const gift = row.querySelector('.gift');
+      for (const it of shopItems) {
+        const o = document.createElement('option');
+        o.value = it.id;
+        o.textContent = it.name;
+        gift.appendChild(o);
+      }
+      row.querySelector('.give').addEventListener('click', async () => {
+        const r = await send('admin:grant', { userId: u.id, item: gift.value });
+        if (r.ok) toast(`Gave ${gift.selectedOptions[0]?.textContent} to ${u.username}`); else toast(r.error || 'Could not do that', 'err');
+      });
+      row.querySelector('.take').addEventListener('click', async () => {
+        const r = await send('admin:revoke', { userId: u.id, item: gift.value });
+        if (r.ok) toast(`Took back ${gift.selectedOptions[0]?.textContent} from ${u.username}`); else toast(r.error || 'Could not do that', 'err');
+      });
       row.querySelector('.nm').textContent = u.username;
       if (u.seated) row.querySelector('.at').textContent = ` · seated at ${tableNames.get(u.tableId) ?? 'a table'}`;
       const add = async (amount) => {
