@@ -152,7 +152,7 @@ function sideBetToast(e) {
 
 // ---------- sign-in (Google) ----------
 let pending = null; // a Google sign-in still waiting for its username, or for an old account to link
-const LOGIN_CARDS = ['signin-card', 'create-form', 'link-form'];
+const LOGIN_CARDS = ['signin-card', 'signup-form', 'link-form'];
 const showCard = (id) => LOGIN_CARDS.forEach((c) => { $(c).hidden = c !== id; });
 
 function showLogin() {
@@ -228,26 +228,26 @@ async function onGoogle(credential) {
     if (data.token) return signedIn(data);
     if (!data.needsAccount) { $('login-error').textContent = data.error || 'Something went wrong'; return; }
     pending = data.pending;
-    $('create-error').textContent = '';
-    showCard('create-form');
-    if (matchMedia('(hover: hover)').matches) $('create-name').focus();
+    $('signup-error').textContent = '';
+    showCard('signup-form');
+    if (matchMedia('(hover: hover)').matches) $('signup-name').focus();
   } catch {
     $('login-error').textContent = 'Cannot reach the game server';
   }
 }
 
 $('to-link').addEventListener('click', () => { $('link-error').textContent = ''; showCard('link-form'); });
-$('to-create').addEventListener('click', () => { $('create-error').textContent = ''; showCard('create-form'); });
+$('to-create').addEventListener('click', () => { $('signup-error').textContent = ''; showCard('signup-form'); });
 
-$('create-form').addEventListener('submit', async (e) => {
+$('signup-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  $('create-error').textContent = '';
+  $('signup-error').textContent = '';
   try {
-    const data = await postJson('/api/google/create', { pending, username: $('create-name').value.trim() });
+    const data = await postJson('/api/google/create', { pending, username: $('signup-name').value.trim() });
     if (data.token) return signedIn(data);
-    if (!restartIfStale(data.error)) $('create-error').textContent = data.error || 'Something went wrong';
+    if (!restartIfStale(data.error)) $('signup-error').textContent = data.error || 'Something went wrong';
   } catch {
-    $('create-error').textContent = 'Cannot reach the game server';
+    $('signup-error').textContent = 'Cannot reach the game server';
   }
 });
 
