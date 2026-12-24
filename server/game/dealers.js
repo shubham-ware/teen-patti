@@ -3,7 +3,9 @@ import { EventEmitter } from 'node:events';
 
 export const TIP_AMOUNTS = [10, 50, 100];
 export const TIP_GAP_MS = 3000;
-export const RIYA = { id: 'riya', name: 'Riya', builtin: true, levels: 1, versions: [0] };
+/** Stands in when no uploaded dealer has a level-0 image: the table shows no dealer and takes no tips. */
+export const NO_DEALER_TIP = 'There is no dealer at this table';
+export const NO_DEALER = { id: 'none', name: '', builtin: true, levels: 0, versions: [] };
 
 const ready = (d) => !!d && d.levels > 0;
 
@@ -31,16 +33,16 @@ export class DealerDesk extends EventEmitter {
     this._current = null;
 
     if (state) {
-      const found = state.currentId === RIYA.id ? RIYA : this._roster.find((d) => d.id === state.currentId);
-      this._current = found || RIYA;
+      const found = state.currentId === NO_DEALER.id ? NO_DEALER : this._roster.find((d) => d.id === state.currentId);
+      this._current = found || NO_DEALER;
       this._handsThisShift = state.handsThisShift || 0;
       this._shiftTips = state.shiftTips || 0;
       this._levelFloor = state.levelFloor || 0;
       this._changePending = !!state.changePending || !found || this._needsChange();
-      if (state.nextId != null && state.nextId !== RIYA.id && this._rosterReady(state.nextId)
+      if (state.nextId != null && state.nextId !== NO_DEALER.id && this._rosterReady(state.nextId)
         && state.nextId !== this.nextDealer.id) this._override = state.nextId;
     } else {
-      this._current = this._roster.find(ready) || RIYA;
+      this._current = this._roster.find(ready) || NO_DEALER;
     }
     this._last = JSON.stringify([this.snapshot(), this.level]);
   }
@@ -50,7 +52,7 @@ export class DealerDesk extends EventEmitter {
   get shiftTips() { return this._shiftTips; }
 
   get level() {
-    if (this._current.id === RIYA.id) return 0;
+    if (this._current.id === NO_DEALER.id) return 0;
     // high-water mark: raising dealerLevelTips mid-shift never lowers the level
     const raw = Math.max(this._levelFloor, this._rawLevel());
     return Math.max(0, Math.min(raw, this._current.levels - 1));
@@ -68,7 +70,7 @@ export class DealerDesk extends EventEmitter {
       const d = byId.get(this._order[(i + k + n) % n]);
       if (ready(d)) return d;
     }
-    return this._roster.find(ready) || RIYA;
+    return this._roster.find(ready) || NO_DEALER;
   }
 
   _rawLevel() { return Math.floor(this._shiftTips / Math.max(1, this._settings.dealerLevelTips)); }
@@ -94,7 +96,7 @@ export class DealerDesk extends EventEmitter {
     const old = this._order;
     this._roster = roster.slice();
     const cur = this._current;
-    const fresh = cur.id === RIYA.id ? RIYA : this._roster.find((d) => d.id === cur.id);
+    const fresh = cur.id === NO_DEALER.id ? NO_DEALER : this._roster.find((d) => d.id === cur.id);
     if (fresh) {
       this._current = fresh; // levels may have shrunk; level getter clamps silently
       this._order = this._roster.map((d) => d.id);
@@ -150,7 +152,7 @@ export class DealerDesk extends EventEmitter {
   _rosterReady(id) { return ready(this._roster.find((d) => d.id === id)); }
 
   _needsChange() {
-    if (this._current.id === RIYA.id) return this._roster.some(ready);
+    if (this._current.id === NO_DEALER.id) return this._roster.some(ready);
     const d = this._roster.find((x) => x.id === this._current.id);
     return !ready(d);
   }
@@ -165,7 +167,7 @@ export class DealerDesk extends EventEmitter {
     this._levelFloor = 0;
     this._override = null;
     this._changePending = false;
-    if (next.id === RIYA.id && same) return; // Riya to Riya: nothing to announce
+    if (next.id === NO_DEALER.id) return; // nobody takes over: nothing to announce
     this.emit('event', { type: 'dealerShift', dealerName: next.name, sameDealer: same });
   }
 

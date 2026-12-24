@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DealerDesk, TIP_AMOUNTS, TIP_GAP_MS, RIYA } from '../server/game/dealers.js';
+import { DealerDesk, TIP_AMOUNTS, TIP_GAP_MS, NO_DEALER } from '../server/game/dealers.js';
 
 const A = { id: 1, name: 'A', levels: 3, versions: [0, 1, 2] };
 const B = { id: 2, name: 'B', levels: 1, versions: [0] };
@@ -19,14 +19,14 @@ const deals = (desk, n) => { for (let i = 0; i < n; i++) desk.beforeDeal(); };
 test('constants', () => {
   assert.deepEqual(TIP_AMOUNTS, [10, 50, 100]);
   assert.equal(TIP_GAP_MS, 3000);
-  assert.equal(RIYA.id, 'riya');
+  assert.deepEqual(NO_DEALER, { id: 'none', name: '', builtin: true, levels: 0, versions: [] });
 });
 
-test('Riya is on when no dealer is ready', () => {
+test('nobody deals when no dealer is ready', () => {
   const { desk } = make([C]);
-  assert.equal(desk.current.id, 'riya');
+  assert.equal(desk.current.id, 'none');
   assert.equal(desk.level, 0);
-  assert.equal(desk.nextDealer.id, 'riya');
+  assert.equal(desk.nextDealer.id, 'none');
 });
 
 test('shift changes right before the deal after N hands, in roster order, skipping not-ready', () => {
@@ -137,15 +137,18 @@ test('deleting the dealer on shift mid-hand: she finishes the hand, next deal ha
 
   const d2 = make([A, B, C]).desk;
   d2.beforeDeal();
+  const shifts = [];
+  d2.on('event', (e) => { if (e.type === 'dealerShift') shifts.push(e); });
   d2.setRoster([C], { handInPlay: false });
-  assert.equal(d2.current.id, 'riya');
+  assert.equal(d2.current.id, 'none');
+  assert.deepEqual(shifts, [], 'no "takes over" banner for nobody');
 });
 
-test('Riya steps aside at the next deal when a dealer becomes ready', () => {
+test('the first ready dealer takes over at the next deal', () => {
   const { desk, events } = make([C]);
   desk.beforeDeal();
   desk.setRoster([A, C], { handInPlay: true });
-  assert.equal(desk.current.id, 'riya');
+  assert.equal(desk.current.id, 'none');
   desk.beforeDeal();
   assert.equal(desk.current.id, 1);
   assert.equal(desk.handsThisShift, 1);
@@ -260,13 +263,13 @@ test('lowering then raising dealerLevelTips does not drop the level', () => {
   assert.equal(desk.level, 2);
 });
 
-test('Riya to Riya resets the counters silently, no new-shift event', () => {
+test('no dealer to no dealer resets the counters silently, no new-shift event', () => {
   const { desk, events } = make([C]);
   deals(desk, 3);
   desk.tip({ userId: 'u', name: 'U', amount: 100 });
   events.length = 0;
   desk.beforeDeal();
-  assert.equal(desk.current.id, 'riya');
+  assert.equal(desk.current.id, 'none');
   assert.equal(desk.handsThisShift, 1);
   assert.equal(desk.shiftTips, 0);
   assert.deepEqual(events.filter((e) => e.type === 'dealerShift'), []);

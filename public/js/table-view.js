@@ -611,43 +611,40 @@ export function createTableView({ send, getMe = () => null, images = null, showL
   const tagEl = dealerEl.querySelector('.dealer-tag');
   const lvEl = dealerEl.querySelector('.dealer-lv');
   const bubbleEl = $('dealer-bubble');
-  const RIYA = { builtin: true };
-  let photoKey = 'builtin';
+  let photoKey = null;
   let photoSeq = 0;
   let bubbleTimer = 0;
   let dealerBannerUntil = 0;
 
-  function setPhoto(url, isRiya) {
+  function setPhoto(url) {
     // crossfade: a layer with the new image fades in over the old one, then becomes the photo
     const fade = document.createElement('div');
-    fade.className = `dealer-fade${isRiya ? ' riya' : ''}`;
-    if (!isRiya) fade.style.backgroundImage = `url("${url}")`;
+    fade.className = 'dealer-fade';
+    if (url) fade.style.backgroundImage = `url("${url}")`;
     photoEl.appendChild(fade);
     void fade.offsetWidth;
     fade.classList.add('in');
     setTimeout(() => {
-      photoEl.classList.toggle('riya', isRiya);
-      photoEl.style.backgroundImage = isRiya ? '' : `url("${url}")`;
+      photoEl.style.backgroundImage = url ? `url("${url}")` : '';
       fade.remove();
     }, speed(520));
   }
 
   async function renderDealer(v) {
     const d = v.dealer;
-    if (!d) return;
+    dealerEl.hidden = !d; // no dealer uploaded: no dealer, no tips
+    if (!d) { photoKey = null; return; }
     tagEl.textContent = d.name;
     lvEl.hidden = !(d.levels > 1 && d.level >= 1);
     lvEl.textContent = `Lv ${d.level}`;
-    // a dealer with no uploaded images (or a missing one) shows Riya's photo
     const level = Math.min(shownLevel(v, showLevels()), d.levels - 1);
-    const src = d.builtin || level < 0 ? RIYA : d;
-    const key = src.builtin ? 'builtin' : imageKey(d, level);
+    const key = imageKey(d, level);
     if (key === photoKey) return;
     photoKey = key;
     const seq = ++photoSeq;
-    const url = src.builtin || !images ? '/img/dealer.jpg' : await images.url(d, level);
+    const url = images ? await images.url(d, level) : null;
     if (seq !== photoSeq) return;
-    setPhoto(url, src.builtin || url === '/img/dealer.jpg');
+    setPhoto(url);
   }
 
   const tipSheet = $('tip-sheet');

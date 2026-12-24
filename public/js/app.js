@@ -439,7 +439,8 @@ function updateMenu() {
   $('react-menu').hidden = !s || !tp; // reactions float over your own seat
   if (!s || !tp) $('react-pop').hidden = true;
   $('m-stand').hidden = !s;
-  $('m-tip').hidden = !view || !tp;
+  $('m-tip').hidden = !view || !tp || !view.dealer; // no dealer uploaded: nobody to tip
+  $('m-levels').hidden = !!view && (!tp || !view.dealer);
   $('m-sitout').hidden = !s;
   paintModeItem();
   if (s) $('m-sitout').textContent = s.sittingOut ? "I'm back — deal me in" : 'Sit out next hands';

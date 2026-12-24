@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { shownLevel, imageKey, createDealerImages } from '../public/js/dealer-img.js';
 
-const riya = { id: 'riya', name: 'Riya', builtin: true, level: 0, levels: 1, versions: [0] };
 const meera = { id: 3, name: 'Meera', builtin: false, level: 2, levels: 3, versions: [5, 6, 7] };
 
 test('shownLevel: off keeps level 0, on follows the dealer level', () => {
@@ -11,7 +10,6 @@ test('shownLevel: off keeps level 0, on follows the dealer level', () => {
 });
 
 test('imageKey', () => {
-  assert.equal(imageKey(riya, 0), 'builtin');
   assert.equal(imageKey(meera, 1), '3/1/6');
 });
 
@@ -22,13 +20,6 @@ function fake() {
   const urls = { create: (b) => `blob:${b.url}`, revoke: (u) => revoked.push(u) };
   return { calls, revoked, fetchFn, urls };
 }
-
-test('Riya is the public image, no fetch', async () => {
-  const f = fake();
-  const imgs = createDealerImages({ getToken: () => 't', fetchFn: f.fetchFn, urls: f.urls });
-  assert.equal(await imgs.url(riya, 0), '/img/dealer.jpg');
-  assert.equal(f.calls.length, 0);
-});
 
 test('fetches with the Bearer header, caches by key, revokes a replaced version', async () => {
   const f = fake();
@@ -43,16 +34,16 @@ test('fetches with the Bearer header, caches by key, revokes a replaced version'
   assert.deepEqual(f.revoked, [a]);
 });
 
-test('a failed fetch falls back to Riya without throwing and is not cached', async () => {
+test('a failed fetch gives null without throwing and is not cached', async () => {
   let ok = false;
   const fetchFn = async () => (ok ? { ok: true, blob: async () => ({}) } : { ok: false });
   const imgs = createDealerImages({ getToken: () => 't', fetchFn, urls: { create: () => 'blob:x', revoke() {} } });
-  assert.equal(await imgs.url(meera, 0), '/img/dealer.jpg');
+  assert.equal(await imgs.url(meera, 0), null);
   ok = true;
   assert.equal(await imgs.url(meera, 0), 'blob:x');
 });
 
-test('default urls use the real URL.createObjectURL (a blob: URL, not the Riya fallback)', async () => {
+test('default urls use the real URL.createObjectURL (a blob: URL)', async () => {
   const fetchFn = async () => new Response(new Uint8Array([137, 80, 78, 71]), { headers: { 'content-type': 'image/png' } });
   const imgs = createDealerImages({ getToken: () => 't', fetchFn });
   const u = await imgs.url(meera, 0);

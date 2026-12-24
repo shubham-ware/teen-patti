@@ -25,6 +25,7 @@ async function addDealers(app, admin, ...specs) {
 test('tip between hands: balance drops, ledger tip row, everyone gets the tip event', async () => {
   const { users, app } = await start();
   const [a, b] = await users('Ana', 'Ben');
+  await addDealers(app, a, ['Asha', 1]);
   await call(a, 'sit', { seat: 0 });
   const r = await call(a, 'dealer:tip', { amount: 50 });
   assert.equal(r.ok, true, r.error);
@@ -51,6 +52,10 @@ test('refused tips change nothing', async () => {
     assert.equal(snap(), before, msg);
   };
   await refused(spec, { amount: 10 }, 'Sit down to tip');
+  await call(a, 'sit', { seat: 0 });
+  await refused(a, { amount: 10 }, 'There is no dealer at this table');
+  await call(a, 'stand');
+  await addDealers(app, a, ['Asha', 1]);
   await seatAndDeal([a, b]);
   await refused(a, { amount: 10 }, 'Tip between hands, or after you pack');
   await call(a, 'stand'); // packs and leaves after the hand
@@ -73,6 +78,7 @@ test('refused tips change nothing', async () => {
 test('a packed player may tip during the hand', async () => {
   const { users, app } = await start();
   const s = await users('Ana', 'Ben', 'Cy');
+  await addDealers(app, s[0], ['Asha', 1]);
   await seatAndDeal(s);
   const first = s[s[0].latest.turnSeat];
   assert.equal((await call(first, 'act', { type: 'pack', seq: first.latest.seq })).ok, true);
@@ -192,7 +198,7 @@ test('admin:dealer ops are admin-only and validate input', async () => {
   r = await call(admin, 'admin:dealers', {});
   assert.equal(r.dealers.length, 1);
   r = await call(admin, 'admin:dealer', { op: 'delete', id });
-  assert.deepEqual([r.ok, r.dealers.length, r.shift.currentId], [true, 0, 'riya']);
+  assert.deepEqual([r.ok, r.dealers.length, r.shift.currentId], [true, 0, 'none']);
   assert.equal((await call(admin, 'admin:settings', { dealerShiftHands: 0 })).ok, false);
   assert.equal((await call(admin, 'admin:settings', { dealerLevelTips: 5 })).ok, false);
   assert.equal((await call(admin, 'admin:settings', { dealerShiftHands: 3, dealerLevelTips: 20 })).ok, true);
@@ -202,11 +208,14 @@ test('view: dealer and me.tip fields; spectators get allowed:false', async () =>
   const { users, app } = await start();
   const [a, b, spec] = await users('Ana', 'Ben', 'Cy');
   await until(() => a.latest && spec.latest);
-  assert.deepEqual(spec.latest.dealer, { id: 'riya', name: 'Riya', builtin: true, level: 0, levels: 1, versions: [0] });
+  assert.equal(spec.latest.dealer, null, 'no dealer uploaded: no dealer');
   assert.deepEqual(spec.latest.dealerShift, { hand: 0, of: 10 });
   assert.deepEqual(spec.latest.me.tip, { amounts: [10, 50, 100], allowed: false, reason: 'Sit down to tip', waitMs: 0 });
   await call(a, 'sit', { seat: 0 });
+  await until(() => a.latest.me.tip.reason === 'There is no dealer at this table');
+  await addDealers(app, a, ['Asha', 1]);
   await until(() => a.latest.me.tip.allowed);
+  await until(() => spec.latest.dealer?.name === 'Asha');
   assert.equal(a.latest.me.tip.reason, null);
   await call(a, 'dealer:tip', { amount: 10 });
   await until(() => a.latest.me.tip.reason === 'Wait a moment before tipping again');
@@ -254,6 +263,7 @@ test('an unexpected upload failure is a 500 that does not leak paths; image GETs
 test('view: a seated player with under 10 chips sees why they cannot tip', async () => {
   const { users, app } = await start();
   const [a] = await users('Ana');
+  await addDealers(app, a, ['Asha', 1]);
   await call(a, 'sit', { seat: 0 });
   await until(() => a.latest.me.tip.allowed);
   app.table.addChips(a.me.id, -9995, { topUp: false });
@@ -264,6 +274,7 @@ test('view: a seated player with under 10 chips sees why they cannot tip', async
 test('no tip while your last hand is unsaved: refused, nothing moves', async () => {
   const { users, app } = await start();
   const [a, b] = await users('Ana', 'Ben');
+  await addDealers(app, a, ['Asha', 1]);
   const real = app.db.applyHandResult;
   app.db.applyHandResult = () => { throw new Error('disk full'); };
   const err = console.error;
@@ -303,12 +314,13 @@ test('delete the on-shift dealer mid-hand with no one else ready: hand finishes,
   const first = admin.latest.turnSeat === 0 ? admin : b;
   assert.equal((await call(first, 'act', { type: 'pack', seq: first.latest.seq })).ok, true);
   await until(() => admin.latest.phase === 'playing' && admin.latest.handNumber === 2);
-  assert.deepEqual([admin.latest.dealer.id, admin.latest.dealer.name], ['riya', 'Riya']);
+  assert.equal(admin.latest.dealer, null);
 });
 
 test('after a tip the tipper gets a fresh state once the gap ends, on a quiet table', async () => {
-  const { users } = await start();
+  const { users, app } = await start();
   const [a] = await users('Ana');
+  await addDealers(app, a, ['Asha', 1]);
   await call(a, 'sit', { seat: 0 });
   await until(() => a.latest.me.tip.allowed);
   assert.equal((await call(a, 'dealer:tip', { amount: 10 })).ok, true);

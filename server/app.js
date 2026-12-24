@@ -10,7 +10,7 @@ import { TableRegistry, NOT_AT_POKER } from './game/registry.js';
 import { MODES, modeById } from './game/modes.js';
 import { buildView } from './game/view.js';
 import { buildPokerView } from './game/poker/view.js';
-import { TIP_AMOUNTS, TIP_GAP_MS } from './game/dealers.js';
+import { TIP_AMOUNTS, TIP_GAP_MS, NO_DEALER, NO_DEALER_TIP } from './game/dealers.js';
 import { MAX_IMAGE_BYTES, sniffImage, createImageStore } from './dealer-images.js';
 import { createLockout, formatWait } from './lockout.js';
 import { createRateLimit, clientIp } from './rate-limit.js';
@@ -763,6 +763,7 @@ export async function createApp({
       const table = teenPattiOnly(seatedAt('Sit down to tip')); // the copy the tip button shows
       const { desk } = table;
       const idx = table.seatOf(id);
+      if (desk.current.id === NO_DEALER.id) throw new Error(NO_DEALER_TIP);
       if (table.inLiveHand(id)) throw new Error('Tip between hands, or after you pack');
       if (table.unsaved.has(id)) throw new Error('Your last hand is still being saved — try again in a moment');
       if (!TIP_AMOUNTS.includes(amount)) throw new Error('Pick 10, 50 or 100');

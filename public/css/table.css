@@ -216,12 +216,6 @@
   border: 2px solid var(--gold);
   box-shadow: 0 0 0 3px rgba(0,0,0,.35), 0 8px 18px rgba(0,0,0,.5), 0 0 22px rgba(232,194,106,.25);
 }
-/* Riya's head-to-neckline crop of the 592×756 source: x 60–500, y 40–590; uploaded photos just cover the frame */
-.dealer-photo.riya, .dealer-fade.riya {
-  background-image: url(/img/dealer.jpg); background-repeat: no-repeat;
-  background-size: calc(var(--dw) * 592 / 440) auto;
-  background-position: calc(var(--dw) * -60 / 440) calc(var(--dw) * -40 / 440);
-}
 .dealer-fade { position: absolute; inset: 0; background: center top / cover no-repeat; opacity: 0; transition: opacity .5s; }
 .dealer-fade.in { opacity: 1; }
 .dealer { position: relative; cursor: pointer; }
@@ -409,3 +403,4 @@
   .mode-badge { font-size: .74rem; padding: 2px 8px; }
   .mode-badge small { font-size: .68rem; }
 }
+.dealer[hidden] { display: none; }

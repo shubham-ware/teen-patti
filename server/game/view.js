@@ -1,6 +1,6 @@
 import { MAX_SEATS } from './table.js';
 import { modeById, MODES } from './modes.js';
-import { TIP_AMOUNTS } from './dealers.js';
+import { TIP_AMOUNTS, NO_DEALER, NO_DEALER_TIP } from './dealers.js';
 
 const remaining = (at, now) => (at ? Math.max(0, at - now) : null);
 
@@ -79,7 +79,9 @@ export function buildView(table, userId) {
   };
   const desk = table.desk;
   const dl = desk.current;
+  const noDealer = dl.id === NO_DEALER.id;
   const tipReason = mySeat === null ? 'Sit down to tip'
+    : noDealer ? NO_DEALER_TIP
     : table.inLiveHand(userId) ? 'Tip between hands, or after you pack'
       : table.unsaved.has(userId) ? 'Your last hand is still being saved — try again in a moment'
         : desk.tipWait(userId) > 0 ? 'Wait a moment before tipping again'
@@ -88,7 +90,7 @@ export function buildView(table, userId) {
     tableId: table.id ?? null,
     tableName: table.name ?? null,
     phase: table.phase,
-    dealer: { id: dl.id, name: dl.name, builtin: !!dl.builtin, level: desk.level, levels: dl.levels, versions: dl.versions },
+    dealer: noDealer ? null : { id: dl.id, name: dl.name, builtin: false, level: desk.level, levels: dl.levels, versions: dl.versions },
     dealerShift: { hand: desk.handsThisShift, of: table.settings.dealerShiftHands ?? null },
     mode: modeInfo(handModeId),
     joker: ctx.joker,

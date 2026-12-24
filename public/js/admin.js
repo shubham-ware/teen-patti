@@ -140,7 +140,7 @@ export function createAdmin({ send, getMe, images, getToken }) {
       img.alt = `${d.name} level ${lv}`;
       img.title = `Level ${lv}`;
       img.dataset.level = lv;
-      images?.url({ id: d.id, builtin: false, versions: d.versions }, lv).then((u) => { img.src = u; });
+      images?.url({ id: d.id, versions: d.versions }, lv).then((u) => { if (u) img.src = u; });
       const cell = document.createElement('span');
       cell.className = 'dealer-thumb';
       const rep = document.createElement('button');
