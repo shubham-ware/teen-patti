@@ -219,7 +219,7 @@ export function openDb(path = 'data/teenpatti.db', { now: clock = Date.now } = {
         const u = db.getUser(userId);
         if (!u) throw new Error('No such player');
         const name = `deleted-${u.id}`;
-        q(`UPDATE users SET username = ?, username_lc = ?, google_sub = NULL, email = NULL, chips = 0, pin_hash = '', pin_salt = ''
+        q(`UPDATE users SET username = ?, username_lc = ?, google_sub = NULL, email = NULL, chips = 0, is_admin = 0, pin_hash = '', pin_salt = ''
           WHERE id = ?`).run(name, name, u.id);
         if (u.chips) q('INSERT INTO ledger (user_id, delta, reason, at) VALUES (?, ?, ?, ?)').run(u.id, -u.chips, 'deleted', now());
         q('DELETE FROM sessions WHERE user_id = ?').run(u.id);

@@ -30,7 +30,7 @@ test('linkGoogle attaches a Google account to an old user', () => {
 
 test('deleteAccount renames, clears Google, zeroes chips and ends sessions', () => {
   const db = openDb(':memory:');
-  const u = db.createGoogleUser('Riya', 'sub-1', 'r@x.co', 10000, false);
+  const u = db.createGoogleUser('Riya', 'sub-1', 'r@x.co', 10000, true);
   const token = db.createSession(u.id);
   db.deleteAccount(u.id);
   const after = db.getUser(u.id);
@@ -38,6 +38,7 @@ test('deleteAccount renames, clears Google, zeroes chips and ends sessions', () 
   assert.equal(after.googleSub, null);
   assert.equal(after.email, null);
   assert.equal(after.chips, 0);
+  assert.equal(after.isAdmin, false);
   assert.equal(db.getSessionUser(token), null);
   assert.equal(db.getUserByName('Riya'), null);
   const last = db.raw.prepare('SELECT delta, reason FROM ledger WHERE user_id = ? ORDER BY id DESC').get(u.id);

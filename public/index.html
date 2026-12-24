@@ -65,6 +65,8 @@
             <button id="m-sitout">Sit out next hands</button>
             <button id="m-stand">Leave seat</button>
             <button id="m-logout">Log out</button>
+            <button id="m-logout-all">Log out everywhere</button>
+            <button id="m-delete">Delete my account</button>
           </div>
         </div>
       </div>
@@ -209,6 +211,21 @@
       <div class="tip-head"><b id="tip-title">Tip the dealer</b><button class="icon-btn" id="tip-close" aria-label="Close">✕</button></div>
       <div class="tip-amounts" id="tip-amounts"></div>
       <p class="tip-hint" id="tip-hint"></p>
+    </div>
+  </div>
+
+  <div class="modal" id="delete-modal" hidden>
+    <div class="modal-card delete-card" role="dialog" aria-label="Delete my account">
+      <div class="admin-head">
+        <h2>Delete my account</h2>
+        <button class="icon-btn" id="delete-close" aria-label="Close">✕</button>
+      </div>
+      <p>Your chips, username and Google link are removed for good, and you're logged out everywhere. Hands you played stay in the history without your name. This can't be undone.</p>
+      <form id="delete-form">
+        <label>Type your username to confirm <input id="delete-confirm" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+        <p id="delete-error" class="form-error" role="alert"></p>
+        <button class="btn btn-red" type="submit">Delete my account</button>
+      </form>
     </div>
   </div>
 

@@ -483,6 +483,24 @@ $('m-logout').addEventListener('click', async () => {
   showLogin();
 });
 
+$('m-logout-all').addEventListener('click', async () => {
+  const r = await send('account:logoutAll');
+  if (r?.ok) store.del('tp-token'); // the server cuts every tab off; this one lands on the sign-in screen
+});
+$('m-delete').addEventListener('click', () => {
+  $('delete-confirm').value = '';
+  $('delete-error').textContent = '';
+  $('delete-modal').hidden = false;
+});
+$('delete-close').addEventListener('click', () => { $('delete-modal').hidden = true; });
+$('delete-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const r = await send('account:delete', { confirm: $('delete-confirm').value });
+  if (!r?.ok) { $('delete-error').textContent = r?.error || 'Something went wrong'; return; }
+  store.del('tp-token');
+  $('delete-modal').hidden = true;
+});
+
 document.addEventListener('pointerdown', unlock, { once: false, passive: true });
 
 // ---------- boot ----------

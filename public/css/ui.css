@@ -379,3 +379,9 @@ input { font: inherit; }
 }
 .away-banner span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .away-banner .btn { padding: .4em 1.1em; flex: none; }
+
+/* Moderation */
+.badge-red { background: #c62828; color: #fff; margin-left: 4px; }
+.delete-card p { margin: 0 0 12px; line-height: 1.4; }
+.delete-card label { display: grid; gap: 6px; margin-bottom: 8px; }
+.delete-card input { padding: 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,.25); background: rgba(0,0,0,.3); color: inherit; font: inherit; }

@@ -459,7 +459,7 @@ export async function createApp({
 
   io.use((socket, next) => {
     const user = db.getSessionUser(socket.handshake.auth?.token);
-    if (!user) return next(new Error('unauthorized'));
+    if (!user || user.bannedAt) return next(new Error('unauthorized'));
     socket.data.userId = user.id;
     next();
   });
@@ -648,7 +648,7 @@ export async function createApp({
           const at = registry.seatedTableOf(u.id)?.id ?? null;
           return {
             id: u.id, username: u.username, chips: liveChips(u), isAdmin: u.isAdmin, online: online.has(u.id),
-            lastSeen: u.lastSeen, seated: at !== null, tableId: at, handsPlayed: u.handsPlayed, handsWon: u.handsWon,
+            lastSeen: u.lastSeen, seated: at !== null, tableId: at, handsPlayed: u.handsPlayed, handsWon: u.handsWon, banned: !!u.bannedAt,
           };
         }),
         settings,
@@ -765,6 +765,35 @@ export async function createApp({
       table.stand(userId); // mid-hand: out of the hand now (a poker player with no decision left stays in to the showdown); the seat frees when it ends
       io.to(`user:${userId}`).emit('toast', { text: 'The admin removed you from the table' });
       broadcastLeaderboard();
+    });
+    /** Every session of the player ends and every tab of theirs is cut off. */
+    const signOutEverywhere = (userId) => {
+      db.deleteSessionsForUser(userId);
+      io.in(`user:${userId}`).disconnectSockets(true);
+    };
+    on('admin:ban', ({ userId, value }) => {
+      requireAdmin(socket);
+      const u = db.getUser(userId);
+      if (!u) throw new Error('No such player');
+      if (u.isAdmin) throw new Error('Can\'t ban an admin');
+      db.setBanned(u.id, !!value);
+      if (value) {
+        registry.seatedTableOf(u.id)?.stand(u.id); // mid-hand: out of the hand now; the seat frees when it ends
+        signOutEverywhere(u.id);
+      }
+      broadcastLeaderboard();
+    });
+    on('account:logoutAll', () => {
+      setImmediate(() => signOutEverywhere(id)); // after the ack goes out
+    });
+    on('account:delete', ({ confirm }) => {
+      const u = db.getUser(id);
+      if (String(confirm ?? '').trim().toLowerCase() !== u.username.toLowerCase()) throw new Error('Type your username to confirm');
+      if (registry.seatedTableOf(id)) throw new Error('Stand up first');
+      if (hasUnsavedHand(id)) throw new Error('Your last hand is still being saved — try again in a moment');
+      db.deleteAccount(id);
+      broadcastLeaderboard();
+      setImmediate(() => io.in(`user:${id}`).disconnectSockets(true));
     });
     on('admin:resetPin', ({ userId, pin }) => {
       requireAdmin(socket);
