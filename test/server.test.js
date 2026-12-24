@@ -192,3 +192,30 @@ test('admins can kick a seated player (packed mid-hand, seat freed); others cann
   assert.equal(again.ok, false);
   assert.match(again.error, /not seated/i);
 });
+
+test('pages carry security headers; HSTS only behind a trusted https proxy', async () => {
+  const { base } = await start();
+  const r = await fetch(base + '/');
+  const csp = r.headers.get('content-security-policy');
+  assert.match(csp, /default-src 'self'/);
+  assert.match(csp, /script-src 'self' https:\/\/accounts\.google\.com\/gsi\/client/);
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(r.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+  assert.equal(r.headers.get('strict-transport-security'), null);
+  const spoofed = await fetch(base + '/', { headers: { 'x-forwarded-proto': 'https' } });
+  assert.equal(spoofed.headers.get('strict-transport-security'), null, 'not trusted without trustProxy');
+  const { base: proxied } = await start({ trustProxy: true });
+  const h = await fetch(proxied + '/', { headers: { 'x-forwarded-proto': 'https' } });
+  assert.equal(h.headers.get('strict-transport-security'), 'max-age=31536000');
+});
+
+test('Terms and Privacy pages are served', async () => {
+  const { base } = await start();
+  for (const path of ['/terms', '/privacy']) {
+    const r = await fetch(base + path);
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('content-type'), /text\/html/);
+    assert.match(await r.text(), /No real money/);
+  }
+});

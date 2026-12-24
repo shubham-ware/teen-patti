@@ -137,13 +137,18 @@ function sideBetToast(e) {
   }, speed(1200));
 }
 
-// ---------- login ----------
-let registering = false;
+// ---------- sign-in (Google) ----------
+let pending = null; // a Google sign-in still waiting for its username, or for an old account to link
+const LOGIN_CARDS = ['signin-card', 'create-form', 'link-form'];
+const showCard = (id) => LOGIN_CARDS.forEach((c) => { $(c).hidden = c !== id; });
+
 function showLogin() {
   aways.clear();
   paintAway();
   $('game-view').hidden = true;
   $('login-view').hidden = false;
+  pending = null;
+  showCard('signin-card');
   const fan = document.querySelector('.login-fan');
   if (!fan.childElementCount) {
     [{ r: 14, s: 'S' }, { r: 13, s: 'H' }, { r: 12, s: 'D' }, { r: 11, s: 'C' }, { r: 10, s: 'S' }].forEach((c, i) => {
@@ -152,33 +157,96 @@ function showLogin() {
       fan.appendChild(el);
     });
   }
-  // Don't pop the on-screen keyboard on phones before the user taps a field.
-  if (matchMedia('(hover: hover)').matches) $('login-name').focus();
+  renderGoogleButton();
 }
 
-$('login-toggle').addEventListener('click', () => {
-  registering = !registering;
-  $('login-submit').textContent = registering ? 'Create account & sit down' : 'Enter the table';
-  $('login-toggle').textContent = registering ? 'Already have an account? Log in' : 'New here? Create an account';
-  $('login-error').textContent = '';
+const loadScript = (src) => new Promise((resolve, reject) => {
+  const el = document.createElement('script');
+  el.src = src;
+  el.async = true;
+  el.onload = resolve;
+  el.onerror = reject;
+  document.head.appendChild(el);
 });
 
-$('login-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  unlock();
-  const body = { username: $('login-name').value.trim(), pin: $('login-pin').value };
+let googleReady = null;
+async function renderGoogleButton() {
   $('login-error').textContent = '';
   try {
-    const r = await fetch(registering ? '/api/register' : '/api/login', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-    });
-    const data = await r.json();
-    if (!r.ok) { $('login-error').textContent = data.error || 'Something went wrong'; return; }
-    store.set('tp-token', data.token);
-    $('login-pin').value = '';
-    connect(data.token);
+    googleReady ??= (async () => {
+      const { googleClientId } = await (await fetch('/api/config')).json();
+      if (!googleClientId) throw new Error('Sign-in isn\'t set up on this server yet');
+      await loadScript('https://accounts.google.com/gsi/client');
+      window.google.accounts.id.initialize({ client_id: googleClientId, callback: (r) => onGoogle(r.credential), ux_mode: 'popup' });
+    })();
+    await googleReady;
+    window.google.accounts.id.renderButton($('gsi-button'), { theme: 'filled_black', size: 'large', shape: 'pill', text: 'continue_with' });
+  } catch (e) {
+    googleReady = null; // try again next time the screen shows
+    $('login-error').textContent = e.message?.startsWith('Sign-in') ? e.message : 'Cannot reach Google sign-in — check your connection';
+  }
+}
+
+async function postJson(path, body) {
+  const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  return r.json().catch(() => ({ error: 'Something went wrong' }));
+}
+
+function signedIn(data) {
+  pending = null;
+  store.set('tp-token', data.token);
+  $('link-pin').value = '';
+  connect(data.token);
+}
+
+/** A failure that means the Google sign-in itself is gone: start over from the Google button. */
+const restartIfStale = (error) => {
+  if (error !== 'Sign in with Google again') return false;
+  showCard('signin-card');
+  $('login-error').textContent = 'That took a while — sign in with Google again';
+  return true;
+};
+
+async function onGoogle(credential) {
+  unlock();
+  $('login-error').textContent = '';
+  try {
+    const data = await postJson('/api/google', { credential });
+    if (data.token) return signedIn(data);
+    if (!data.needsAccount) { $('login-error').textContent = data.error || 'Something went wrong'; return; }
+    pending = data.pending;
+    $('create-error').textContent = '';
+    showCard('create-form');
+    if (matchMedia('(hover: hover)').matches) $('create-name').focus();
   } catch {
     $('login-error').textContent = 'Cannot reach the game server';
+  }
+}
+
+$('to-link').addEventListener('click', () => { $('link-error').textContent = ''; showCard('link-form'); });
+$('to-create').addEventListener('click', () => { $('create-error').textContent = ''; showCard('create-form'); });
+
+$('create-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('create-error').textContent = '';
+  try {
+    const data = await postJson('/api/google/create', { pending, username: $('create-name').value.trim() });
+    if (data.token) return signedIn(data);
+    if (!restartIfStale(data.error)) $('create-error').textContent = data.error || 'Something went wrong';
+  } catch {
+    $('create-error').textContent = 'Cannot reach the game server';
+  }
+});
+
+$('link-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('link-error').textContent = '';
+  try {
+    const data = await postJson('/api/google/link', { pending, username: $('link-name').value.trim(), pin: $('link-pin').value });
+    if (data.token) return signedIn(data);
+    if (!restartIfStale(data.error)) $('link-error').textContent = data.error || 'Something went wrong';
+  } catch {
+    $('link-error').textContent = 'Cannot reach the game server';
   }
 });
 

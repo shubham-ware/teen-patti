@@ -16,17 +16,34 @@
   <section id="login-view" class="login" hidden>
     <div class="login-fan" aria-hidden="true"></div>
     <h1 class="brand"><span>Teen</span> Patti</h1>
-    <p class="tagline">Office table · play chips only</p>
-    <form id="login-form" class="login-card" autocomplete="off">
+    <p class="tagline">Play chips only</p>
+    <div class="login-card" id="signin-card">
+      <div class="gsi-button" id="gsi-button"></div>
+      <p id="login-error" class="form-error" role="alert"></p>
+      <p class="login-notice">Play chips only. No real money, no prizes. Chips can't be bought, sold or cashed out. 18+.</p>
+      <p class="login-notice small">By signing in you agree to the <a href="/terms">Terms</a> and <a href="/privacy">Privacy</a>.</p>
+    </div>
+    <form id="create-form" class="login-card" autocomplete="off" hidden>
+      <h2 class="login-step">Pick a username</h2>
       <label>Username
-        <input id="login-name" name="username" maxlength="16" autocapitalize="off" spellcheck="false" required>
+        <input id="create-name" maxlength="16" autocapitalize="off" spellcheck="false" required>
+      </label>
+      <p id="create-error" class="form-error" role="alert"></p>
+      <button class="btn btn-gold btn-lg" type="submit">Create account &amp; sit down</button>
+      <button class="btn-link" id="to-link" type="button">I played here before, with a PIN</button>
+    </form>
+    <form id="link-form" class="login-card" autocomplete="off" hidden>
+      <h2 class="login-step">Bring your old account</h2>
+      <p class="login-notice">Enter the username and 4-digit PIN you used before. Your chips and stats come with you, and from now on you sign in with Google.</p>
+      <label>Username
+        <input id="link-name" maxlength="16" autocapitalize="off" spellcheck="false" required>
       </label>
       <label>4-digit PIN
-        <input id="login-pin" name="pin" type="password" inputmode="numeric" pattern="\d{4}" maxlength="4" required>
+        <input id="link-pin" type="password" inputmode="numeric" pattern="\d{4}" maxlength="4" required>
       </label>
-      <p id="login-error" class="form-error" role="alert"></p>
-      <button class="btn btn-gold btn-lg" id="login-submit" type="submit">Enter the table</button>
-      <button class="btn-link" id="login-toggle" type="button">New here? Create an account</button>
+      <p id="link-error" class="form-error" role="alert"></p>
+      <button class="btn btn-gold btn-lg" type="submit">Link &amp; sit down</button>
+      <button class="btn-link" id="to-create" type="button">I'm new here</button>
     </form>
   </section>
 

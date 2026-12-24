@@ -22,6 +22,20 @@ const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.woff2': 'font/woff2',
 };
+const GSI = 'https://accounts.google.com/gsi/';
+const CSP = [
+  "default-src 'self'",
+  `script-src 'self' ${GSI}client`,
+  `style-src 'self' 'unsafe-inline' ${GSI}style`, // the Google button injects a <style> element
+  `frame-src ${GSI}`,
+  `connect-src 'self' ${GSI}`,
+  "img-src 'self' data: blob:",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+].join('; ');
+/** Pages that aren't the app: path -> file in public/. */
+const PAGES = { '/terms': '/terms.html', '/privacy': '/privacy.html' };
 const SETTING_RANGES = {
   boot: [1, 100000], chaalLimitX: [2, 4096], potLimitX: [4, 1000000], turnSeconds: [10, 120], startingChips: [0, 1000000000],
   dealerShiftHands: [1, 100], dealerLevelTips: [10, 1000000], bigBlind: [2, 100000],
@@ -221,15 +235,23 @@ export async function createApp({
     res.end(req.method === 'HEAD' ? undefined : data);
   }
 
+  const securityHeaders = (req) => ({
+    'content-security-policy': CSP,
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'strict-origin-when-cross-origin',
+    ...(trustProxy && req.headers['x-forwarded-proto'] === 'https' && { 'strict-transport-security': 'max-age=31536000' }),
+  });
+
   async function serveStatic(req, res, path) {
     let rel;
     try { rel = decodeURIComponent(path); } catch { rel = '/'; }
     if (rel === '/' || rel === '/admin' || /^\/(t|poker)\/\d+$/.test(rel)) rel = '/index.html';
+    else if (Object.hasOwn(PAGES, rel)) rel = PAGES[rel];
     const file = SHARED[rel] ?? normalize(join(PUBLIC_DIR, rel));
     if (!SHARED[rel] && (!file.startsWith(PUBLIC_DIR) || file.includes(`${sep}..`))) { res.writeHead(404); return res.end('Not found'); }
     try {
       const data = await readFile(file);
-      res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
+      res.writeHead(200, { ...securityHeaders(req), 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
       res.end(data);
     } catch {
       res.writeHead(404);

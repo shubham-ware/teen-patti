@@ -101,7 +101,7 @@ input { font: inherit; }
   width: 100%; min-width: 0; /* default input width (size=20) is wider than a small phone's card */
 }
 .login-card input:focus { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(232,194,106,.2); }
-#login-pin { letter-spacing: .6em; font-size: 1.4rem; text-align: center; }
+#link-pin { letter-spacing: .6em; font-size: 1.4rem; text-align: center; }
 .form-error { color: #ff8a80; min-height: 1.2em; margin: 0; font-size: .9rem; }
 
 /* ---------- topbar ---------- */
@@ -385,3 +385,11 @@ input { font: inherit; }
 .delete-card p { margin: 0 0 12px; line-height: 1.4; }
 .delete-card label { display: grid; gap: 6px; margin-bottom: 8px; }
 .delete-card input { padding: 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,.25); background: rgba(0,0,0,.3); color: inherit; font: inherit; }
+
+/* Google sign-in */
+.login-card[hidden] { display: none; }
+.gsi-button { display: flex; justify-content: center; min-height: 44px; }
+.login-step { margin: 0; font-size: 1.1rem; color: var(--gold); }
+.login-notice { margin: 0; font-size: .85rem; line-height: 1.4; color: var(--ink-dim); text-align: center; }
+.login-notice.small { font-size: .8rem; }
+.login-notice a { color: var(--gold); }
