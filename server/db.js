@@ -106,7 +106,14 @@ const toUser = (row) => row && {
   lastSeen: row.last_seen,
   pinHash: row.pin_hash,
   pinSalt: row.pin_salt,
+  googleSub: row.google_sub ?? null,
+  email: row.email ?? null,
+  bannedAt: row.banned_at ?? null,
+  lastRefillAt: row.last_refill_at ?? null,
 };
+
+const SESSION_IDLE_MS = 30 * 24 * 60 * 60_000; // a session unused this long ends
+const SESSION_TOUCH_MS = 60 * 60_000; // last_used is written at most this often
 
 const parseJson = (json, fallback) => {
   try {
@@ -132,13 +139,14 @@ const toTable = (row) => {
   };
 };
 
-export function openDb(path = 'data/teenpatti.db') {
+export function openDb(path = 'data/teenpatti.db', { now: clock = Date.now } = {}) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const sql = new DatabaseSync(path);
   sql.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   sql.exec(SCHEMA);
-  const now = () => Date.now();
+  const now = () => clock();
   const q = (s) => sql.prepare(s);
+  const hasColumn = (table, col) => q(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
 
   const tx = (fn) => {
     sql.exec('BEGIN');
@@ -152,6 +160,18 @@ export function openDb(path = 'data/teenpatti.db') {
     }
   };
 
+  // Migration: Google sign-in, bans, refills, sessions that expire. Before any query below uses these columns.
+  tx(() => {
+    for (const [col, type] of [['google_sub', 'TEXT'], ['email', 'TEXT'], ['banned_at', 'INTEGER'], ['last_refill_at', 'INTEGER']]) {
+      if (!hasColumn('users', col)) sql.exec(`ALTER TABLE users ADD COLUMN ${col} ${type}`);
+    }
+    sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users(google_sub)');
+    if (!hasColumn('sessions', 'last_used')) {
+      sql.exec('ALTER TABLE sessions ADD COLUMN last_used INTEGER');
+      sql.exec('UPDATE sessions SET last_used = created_at');
+    }
+  });
+
   const put = (k, v) => q('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v);
 
   const db = {
@@ -164,6 +184,30 @@ export function openDb(path = 'data/teenpatti.db') {
         const id = Number(r.lastInsertRowid);
         q('INSERT INTO ledger (user_id, delta, reason, at) VALUES (?, ?, ?, ?)').run(id, chips, 'signup', now());
         return db.getUser(id);
+      });
+    },
+    createGoogleUser(username, sub, email, chips, isAdmin) {
+      return tx(() => {
+        const r = q(`INSERT INTO users (username, username_lc, pin_hash, pin_salt, chips, is_admin, created_at, google_sub, email)
+          VALUES (?, ?, '', '', ?, ?, ?, ?, ?)`).run(username, username.toLowerCase(), chips, isAdmin ? 1 : 0, now(), sub, email);
+        const id = Number(r.lastInsertRowid);
+        q('INSERT INTO ledger (user_id, delta, reason, at) VALUES (?, ?, ?, ?)').run(id, chips, 'signup', now());
+        return db.getUser(id);
+      });
+    },
+    getUserByGoogleSub: (sub) => toUser(q('SELECT * FROM users WHERE google_sub = ?').get(String(sub))) ?? null,
+    linkGoogle: (userId, sub, email) => q('UPDATE users SET google_sub = ?, email = ? WHERE id = ?').run(sub, email, userId),
+    setBanned: (userId, value) => q('UPDATE users SET banned_at = ? WHERE id = ?').run(value ? now() : null, userId),
+    /** The row stays for the hand history and ledger; everything that identifies the player goes. */
+    deleteAccount(userId) {
+      tx(() => {
+        const u = db.getUser(userId);
+        if (!u) throw new Error('No such player');
+        const name = `deleted-${u.id}`;
+        q(`UPDATE users SET username = ?, username_lc = ?, google_sub = NULL, email = NULL, chips = 0, pin_hash = '', pin_salt = ''
+          WHERE id = ?`).run(name, name, u.id);
+        if (u.chips) q('INSERT INTO ledger (user_id, delta, reason, at) VALUES (?, ?, ?, ?)').run(u.id, -u.chips, 'deleted', now());
+        q('DELETE FROM sessions WHERE user_id = ?').run(u.id);
       });
     },
     getUser: (id) => toUser(q('SELECT * FROM users WHERE id = ?').get(id)) ?? null,
@@ -401,12 +445,22 @@ export function openDb(path = 'data/teenpatti.db') {
     setDealerShift: (snapshot) => put('dealerShift', JSON.stringify(snapshot)),
     createSession(userId) {
       const token = randomBytes(24).toString('hex');
-      q('INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)').run(token, userId, now());
+      const t = now();
+      q('INSERT INTO sessions (token, user_id, created_at, last_used) VALUES (?, ?, ?, ?)').run(token, userId, t, t);
       return token;
     },
+    /** The session's user; null for an unknown token or one unused for 30 days (that one is deleted). */
     getSessionUser(token) {
       if (typeof token !== 'string' || !token) return null;
-      return toUser(q('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?').get(token)) ?? null;
+      const s = q('SELECT user_id, last_used FROM sessions WHERE token = ?').get(token);
+      if (!s) return null;
+      const t = now();
+      if (t - s.last_used > SESSION_IDLE_MS) {
+        q('DELETE FROM sessions WHERE token = ?').run(token);
+        return null;
+      }
+      if (t - s.last_used > SESSION_TOUCH_MS) q('UPDATE sessions SET last_used = ? WHERE token = ?').run(t, token);
+      return db.getUser(s.user_id);
     },
     deleteSession: (token) => q('DELETE FROM sessions WHERE token = ?').run(token),
     setPin: (userId, hash, salt) => q('UPDATE users SET pin_hash = ?, pin_salt = ? WHERE id = ?').run(hash, salt, userId),

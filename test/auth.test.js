@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../server/db.js';
-import { register, login } from '../server/auth.js';
+import { register, login, validateUsername } from '../server/auth.js';
 
 const fresh = () => openDb(':memory:');
 
@@ -12,6 +12,12 @@ test('register rejects bad usernames and PINs', () => {
   assert.throws(() => register(db, 'bad!name', '1234'), /username/i);
   assert.throws(() => register(db, 'riya', '12a4'), /PIN/);
   assert.throws(() => register(db, 'riya', '12345'), /PIN/);
+});
+
+test('validateUsername refuses reserved and malformed names', () => {
+  for (const n of ['Admin', 'ad_min', 'Mod erator', 'SYSTEM', 'x', 'a!']) assert.throws(() => validateUsername(n), (e) => e instanceof Error, n);
+  assert.throws(() => validateUsername('Admin'), /reserved/);
+  assert.equal(validateUsername('  Riya 2 '), 'Riya 2');
 });
 
 test('first user is admin with starting chips; second is not admin', () => {
