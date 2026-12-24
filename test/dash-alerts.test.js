@@ -52,15 +52,16 @@ test('ttl alerts expire after an hour; the list caps at 20 newest first', () => 
   assert.ok(!w.list().some((a) => a.kind === 'bigWin'));
 });
 
-test('replaceKind clears alerts no longer true; dropUser removes alerts naming only that user', () => {
+test('replaceKind clears alerts no longer true; dropUser removes alerts naming that user', () => {
   const w = createWatchlist({ now: () => T0 });
   w.replaceKind('chipFlow', [{ subject: 'a', text: 'A', userIds: [1, 2] }, { subject: 'b', text: 'B', userIds: [3, 4] }]);
   w.replaceKind('chipFlow', [{ subject: 'b', text: 'B2', userIds: [3, 4] }]);
   assert.deepEqual(w.list().map((a) => a.text), ['B2']);
   w.upsert({ kind: 'newAccountDump', subject: '5', text: 'dump', userIds: [5] });
   w.dropUser(5);
+  assert.deepEqual(w.list().map((a) => a.text), ['B2']);
   w.dropUser(3);
-  assert.deepEqual(w.list().map((a) => a.text), ['B2'], 'one of two named users banned: keep it');
+  assert.deepEqual(w.list(), [], 'one of two named users banned: the owner has acted');
 });
 
 test('chip flow fires at 5 hands and 20,000, not at 4 hands or 19,999', () => {
@@ -117,4 +118,23 @@ test('burst counter counts the last 10 minutes only', () => {
   t += 11 * 60_000;
   b.hit();
   assert.equal(b.count(), 1);
+});
+
+test('a banned party ends chip-flow and new-account alerts, and they do not come back', () => {
+  const { db, clock, user, hand } = world(T0 - 2 * H);
+  const a = user('Ana');
+  const b = user('Ben');
+  for (let i = 0; i < 5; i++) hand([[b, 5000]], [[a, 5000]]);
+  const alt = user('Alt');
+  hand([[b, 9500]], [[alt, 9500]]);
+  clock.t = T0;
+  assert.equal(findChipFlows(db, T0).length, 1);
+  assert.deepEqual(findNewAccountDumps(db, T0).map((d) => d.name).sort(), ['Alt', 'Ana'], 'both fresh accounts went broke to Ben');
+  db.setBanned(b.id, true);
+  assert.deepEqual(findChipFlows(db, T0), [], 'winner banned');
+  assert.deepEqual(findNewAccountDumps(db, T0), [], 'receiver banned');
+  const w = createWatchlist({ now: () => T0 });
+  w.upsert({ kind: 'chipFlow', subject: 'x', text: 'A → B', userIds: [a.id, b.id] });
+  w.dropUser(b.id);
+  assert.equal(w.list().length, 0, 'an alert naming the banned player is done');
 });

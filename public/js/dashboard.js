@@ -138,15 +138,18 @@ export function createDashboard({ send, onOpenTable, openSettings }) {
     return d;
   }
 
-  function spark(values) {
+  function spark(values, { w = 84, h = 20, cls = 'dash-spark', label }) {
     const NS = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(NS, 'svg');
-    svg.setAttribute('viewBox', '0 0 84 20');
-    svg.setAttribute('class', 'dash-spark');
-    svg.setAttribute('aria-label', `Active players, last 7 days: ${values.join(', ')}`);
+    svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    svg.setAttribute('preserveAspectRatio', 'none');
+    svg.setAttribute('class', cls);
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', label);
     const path = document.createElementNS(NS, 'path');
-    path.setAttribute('d', sparkPath(values, 84, 18));
+    path.setAttribute('d', sparkPath(values, w, h - 2));
     path.setAttribute('transform', 'translate(0 1)');
+    path.setAttribute('vector-effect', 'non-scaling-stroke');
     svg.append(path);
     return svg;
   }
@@ -155,7 +158,16 @@ export function createDashboard({ send, onOpenTable, openSettings }) {
     if (!trends || root.hidden) return;
     const { growth: g, economy: e, popular: p } = trends;
     const active = line('Active', String(g.active7d.at(-1)), 'today');
-    active.append(spark(g.active7d));
+    active.append(spark(g.active7d, { label: `Active players, last 7 days: ${g.active7d.join(', ')}` }));
+    const online = trends.online7d.map((p) => p.online);
+    const box = $('dash-online');
+    box.replaceChildren();
+    if (online.length > 1) {
+      box.append(
+        el('span', 'dash-dim', `Online, last 7 days (hourly) · high ${Math.max(...online)}`),
+        spark(online, { w: 336, h: 40, cls: 'dash-spark dash-spark-wide', label: `Players online each hour over the last 7 days, from ${Math.min(...online)} to ${Math.max(...online)}` }),
+      );
+    }
     $('dash-growth').replaceChildren(
       line('Signups', String(g.signupsToday), `today · ${g.signups7d} this week`),
       active,

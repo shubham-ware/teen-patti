@@ -105,3 +105,11 @@ test('busiest 2-hour window from samples', () => {
   assert.deepEqual(t.busiestHours, { startHour: 21, endHour: 23 });
   assert.equal(t.online7d.length, 24);
 });
+
+test('online history is hourly means, oldest first', () => {
+  const { db } = world();
+  const hour = startOfDay(NOON) + 3 * H;
+  for (let m = 0; m < 60; m += 5) recordSample(db, { online: m < 30 ? 10 : 20, seated: 0, tables: 1 }, hour + m * 60_000);
+  recordSample(db, { online: 7, seated: 0, tables: 1 }, hour + H);
+  assert.deepEqual(computeTrends(db, NOON).online7d, [{ at: hour, online: 15 }, { at: hour + H, online: 7 }]);
+});

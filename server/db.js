@@ -177,6 +177,8 @@ export function openDb(path = 'data/teenpatti.db', { now: clock = Date.now } = {
     sql.exec('CREATE TABLE IF NOT EXISTS online_samples (at INTEGER PRIMARY KEY, online INTEGER NOT NULL, seated INTEGER NOT NULL, tables INTEGER NOT NULL)');
     sql.exec('CREATE INDEX IF NOT EXISTS hands_ended ON hands(ended_at)');
     sql.exec('CREATE INDEX IF NOT EXISTS users_created ON users(created_at)');
+    sql.exec('CREATE INDEX IF NOT EXISTS ledger_user_at ON ledger(user_id, at)');
+    sql.exec('CREATE INDEX IF NOT EXISTS ledger_hand ON ledger(hand_id)');
     if (!hasColumn('sessions', 'last_used')) {
       sql.exec('ALTER TABLE sessions ADD COLUMN last_used INTEGER');
       sql.exec('UPDATE sessions SET last_used = created_at');

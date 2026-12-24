@@ -12,6 +12,8 @@
 .dash-line > .dash-dim:first-child { min-width: 7.5em; }
 .dash-line b { font-variant-numeric: tabular-nums; }
 .dash-spark { width: 84px; height: 20px; align-self: center; }
+.dash-online { margin-top: 10px; display: grid; gap: 4px; }
+.dash-spark-wide { width: 100%; height: 40px; }
 .dash-spark path { fill: none; stroke: var(--gold); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
 .dash-floor, .dash-watch, .dash-players { list-style: none; margin: 0; padding: 0; }
 .dash-table { padding: 8px 0; border-top: 1px solid rgba(255,255,255,.06); }

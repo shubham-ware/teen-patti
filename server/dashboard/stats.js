@@ -39,6 +39,20 @@ function busiest(samples) {
   return best && { startHour: best.startHour, endHour: best.endHour };
 }
 
+/** Samples as one point per local hour (the mean), oldest first: at most 168 points for a week. */
+function hourly(samples) {
+  const hours = new Map();
+  for (const s of samples) {
+    const d = new Date(s.at);
+    d.setMinutes(0, 0, 0);
+    const h = hours.get(d.getTime()) ?? { sum: 0, n: 0 };
+    h.sum += s.online;
+    h.n++;
+    hours.set(d.getTime(), h);
+  }
+  return [...hours].map(([at, h]) => ({ at, online: Math.round(h.sum / h.n) }));
+}
+
 export function computeTrends(db, now) {
   const q = (sql) => db.raw.prepare(sql);
   const today = startOfDay(now);
@@ -53,8 +67,10 @@ export function computeTrends(db, now) {
     const end = i === 0 ? now + 1 : startOfDay(start + DAY_MS + DAY_MS / 2);
     active7d.push(activeOn.get(start, end).n);
   }
-  const returning = q(`SELECT COUNT(DISTINCT l.user_id) AS n FROM ledger l WHERE l.at >= ? AND l.reason IN ${PLAY}
-    AND EXISTS (SELECT 1 FROM ledger p WHERE p.user_id = l.user_id AND p.at < ? AND p.reason IN ${PLAY})`).get(today, today).n;
+  // Today's players first (by time), then one indexed look back each: never a scan of the whole ledger.
+  const returning = q(`SELECT COUNT(*) AS n FROM (SELECT DISTINCT user_id FROM ledger INDEXED BY ledger_at
+      WHERE at >= ? AND reason IN ${PLAY}) t
+    WHERE EXISTS (SELECT 1 FROM ledger p WHERE p.user_id = t.user_id AND p.at < ? AND p.reason IN ${PLAY})`).get(today, today).n;
   const activeToday = active7d[6];
 
   const samples = samplesSince(db, now - 7 * DAY_MS);
@@ -75,7 +91,7 @@ export function computeTrends(db, now) {
 
   return {
     growth: { signupsToday, signups7d, active7d, returningPct: activeToday ? Math.round((returning / activeToday) * 100) : null },
-    online7d: samples.map(({ at, online }) => ({ at, online })),
+    online7d: hourly(samples),
     busiestHours: busiest(samples),
     economy: {
       created: sums.created,

@@ -98,8 +98,9 @@ test('a failed save raises an unsaved alert that clears on Resume; dismiss hides
 test('samples are written on the sample timer, watched or not', async () => {
   const { app, users } = await begin();
   await users('Boss', 'Ana');
-  await until(() => app.db.raw.prepare('SELECT COUNT(*) AS n FROM online_samples').get().n >= 1);
-  const row = app.db.raw.prepare('SELECT online, tables FROM online_samples ORDER BY at DESC').get();
+  // The first sample may land before both have connected: wait for one taken after.
+  const latest = () => app.db.raw.prepare('SELECT online, tables FROM online_samples ORDER BY at DESC').get();
+  const row = await until(() => latest()?.online === 2 && latest());
   assert.deepEqual({ ...row }, { online: 2, tables: 1 });
 });
 

@@ -41,9 +41,9 @@ export function createWatchlist({ now = Date.now } = {}) {
       const a = alerts.get(id);
       if (a) a.dismissed = true;
     },
-    /** After a ban: alerts about only that player are done. */
+    /** After a ban: every alert naming that player is dealt with. */
     dropUser(userId) {
-      for (const [id, a] of alerts) if (a.userIds.length && a.userIds.every((u) => u === userId)) alerts.delete(id);
+      for (const [id, a] of alerts) if (a.userIds.includes(userId)) alerts.delete(id);
     },
     list() {
       for (const [id, a] of alerts) if (expired(a)) alerts.delete(id);
@@ -56,8 +56,18 @@ export function createWatchlist({ now = Date.now } = {}) {
 
 /** Each hand's losses, split among its winners by their share of the winnings: [{ handId, loserId, winnerId, amount }]. */
 function lossesSince(db, since, until = Number.MAX_SAFE_INTEGER) {
-  const rows = db.raw.prepare(`SELECT hand_id, user_id, delta FROM ledger
-    WHERE reason = 'hand' AND hand_id IS NOT NULL AND at >= ? AND at < ? ORDER BY hand_id`).all(since, until);
+  return splitLosses(db.raw.prepare(`SELECT hand_id, user_id, delta FROM ledger
+    WHERE reason = 'hand' AND hand_id IS NOT NULL AND at >= ? AND at < ? ORDER BY hand_id`).all(since, until));
+}
+
+/** The losses in the hands one player was in, in a time window: only their hands are read. */
+function lossesOf(db, userId, since, until) {
+  return splitLosses(db.raw.prepare(`SELECT hand_id, user_id, delta FROM ledger WHERE reason = 'hand' AND hand_id IN
+    (SELECT hand_id FROM ledger WHERE user_id = ? AND reason = 'hand' AND hand_id IS NOT NULL AND at >= ? AND at < ?)
+    ORDER BY hand_id`).all(userId, since, until));
+}
+
+function splitLosses(rows) {
   const byHand = new Map();
   for (const r of rows) {
     if (!byHand.has(r.hand_id)) byHand.set(r.hand_id, []);
@@ -80,6 +90,16 @@ const names = (db) => {
   return (id) => stmt.get(id)?.username ?? `#${id}`;
 };
 
+/** Banned or deleted: the owner has already acted, so alerts about them are done. */
+const handled = (db) => {
+  const stmt = db.raw.prepare('SELECT banned_at IS NOT NULL OR deleted_at IS NOT NULL AS done FROM users WHERE id = ?');
+  const cache = new Map();
+  return (id) => {
+    if (!cache.has(id)) cache.set(id, !!stmt.get(id)?.done);
+    return cache.get(id);
+  };
+};
+
 /** One player losing to the same other player, hand after hand, in the last 24 h: the alt-account pattern. */
 export function findChipFlows(db, now) {
   const pairs = new Map();
@@ -91,9 +111,10 @@ export function findChipFlows(db, now) {
     pairs.set(key, p);
   }
   const name = names(db);
+  const done = handled(db);
   return [...pairs.values()]
     .map((p) => ({ ...p, hands: p.hands.size, amount: Math.round(p.amount) }))
-    .filter((p) => p.hands >= CHIP_FLOW_HANDS && p.amount >= CHIP_FLOW_MIN)
+    .filter((p) => p.hands >= CHIP_FLOW_HANDS && p.amount >= CHIP_FLOW_MIN && !done(p.loserId) && !done(p.winnerId))
     .sort((a, b) => b.amount - a.amount)
     .map((p) => ({ ...p, loserName: name(p.loserId), winnerName: name(p.winnerId) }));
 }
@@ -102,10 +123,11 @@ export function findChipFlows(db, now) {
 export function findNewAccountDumps(db, now) {
   const fresh = db.raw.prepare(`SELECT u.id, u.username, u.created_at,
       (SELECT COALESCE(SUM(delta), 0) FROM ledger WHERE user_id = u.id AND reason = 'signup') AS start
-    FROM users u WHERE u.created_at >= ? AND u.deleted_at IS NULL`).all(now - 48 * H);
+    FROM users u WHERE u.created_at >= ? AND u.deleted_at IS NULL AND u.banned_at IS NULL`).all(now - 48 * H);
   const net = db.raw.prepare(`SELECT COALESCE(SUM(delta), 0) AS n FROM ledger
     WHERE user_id = ? AND reason IN ('hand', 'sidebet') AND at >= ? AND at < ?`);
   const name = names(db);
+  const done = handled(db);
   const out = [];
   for (const u of fresh) {
     if (u.start <= 0) continue;
@@ -113,20 +135,32 @@ export function findNewAccountDumps(db, now) {
     const lost = -net.get(u.id, u.created_at, end).n;
     if (lost < DUMP_SHARE * u.start) continue;
     const to = new Map();
-    for (const x of lossesSince(db, u.created_at, end)) if (x.loserId === u.id) to.set(x.winnerId, (to.get(x.winnerId) ?? 0) + x.amount);
+    for (const x of lossesOf(db, u.id, u.created_at, end)) if (x.loserId === u.id) to.set(x.winnerId, (to.get(x.winnerId) ?? 0) + x.amount);
     const [toId, amount] = [...to.entries()].sort((a, b) => b[1] - a[1])[0] ?? [];
-    if (toId == null || amount < DUMP_TO_ONE * lost) continue;
+    if (toId == null || amount < DUMP_TO_ONE * lost || done(toId)) continue;
     out.push({ userId: u.id, name: u.username, lost, toId, toName: name(toId) });
   }
   return out;
 }
 
-/** Refused sign-ins in the last 10 minutes. */
+/** Refused sign-ins in the last 10 minutes, in one-second buckets: constant cost however many arrive (they come unauthenticated). */
 export function createBurstCounter({ now = Date.now } = {}) {
-  let hits = [];
-  const prune = () => { const t = now() - SIGNIN_WINDOW_MS; hits = hits.filter((h) => h > t); };
+  const n = SIGNIN_WINDOW_MS / 1000;
+  const counts = new Float64Array(n);
+  const seconds = new Float64Array(n).fill(-1);
+  const sec = () => Math.floor(now() / 1000);
   return {
-    hit() { prune(); hits.push(now()); },
-    count() { prune(); return hits.length; },
+    hit() {
+      const s = sec();
+      const i = s % n;
+      if (seconds[i] !== s) { seconds[i] = s; counts[i] = 0; }
+      counts[i]++;
+    },
+    count() {
+      const s = sec();
+      let total = 0;
+      for (let i = 0; i < n; i++) if (seconds[i] > s - n) total += counts[i];
+      return total;
+    },
   };
 }
