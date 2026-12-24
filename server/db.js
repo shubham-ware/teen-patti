@@ -4,6 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { HAND_NAMES } from './game/evaluate.js';
 import { MODES } from './game/modes.js';
+import { CATALOG, DEFAULT_LOOK, LOOK_SLOTS } from './shop/catalog.js';
 
 export const DEFAULT_SETTINGS = { boot: 10, chaalLimitX: 128, potLimitX: 1024, turnSeconds: 30, startingChips: 10000, dealerShiftHands: 10, dealerLevelTips: 100 };
 
@@ -168,7 +169,8 @@ export function openDb(path = 'data/teenpatti.db', { now: clock = Date.now } = {
 
   // Migration: Google sign-in, bans, refills, sessions that expire. Before any query below uses these columns.
   tx(() => {
-    for (const [col, type] of [['google_sub', 'TEXT'], ['email', 'TEXT'], ['banned_at', 'INTEGER'], ['last_refill_at', 'INTEGER'], ['deleted_at', 'INTEGER']]) {
+    for (const [col, type] of [['google_sub', 'TEXT'], ['email', 'TEXT'], ['banned_at', 'INTEGER'], ['last_refill_at', 'INTEGER'], ['deleted_at', 'INTEGER'],
+      ['look_json', 'TEXT'], ['vip_until', 'INTEGER'], ['vip_sub_id', 'TEXT']]) {
       if (!hasColumn('users', col)) sql.exec(`ALTER TABLE users ADD COLUMN ${col} ${type}`);
     }
     sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users(google_sub)');
@@ -179,6 +181,17 @@ export function openDb(path = 'data/teenpatti.db', { now: clock = Date.now } = {
     sql.exec('CREATE INDEX IF NOT EXISTS users_created ON users(created_at)');
     sql.exec('CREATE INDEX IF NOT EXISTS ledger_user_at ON ledger(user_id, at)');
     sql.exec('CREATE INDEX IF NOT EXISTS ledger_hand ON ledger(hand_id)');
+    // Shop: money has its own tables; the chip ledger never sees a payment.
+    sql.exec(`CREATE TABLE IF NOT EXISTS payments (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, kind TEXT NOT NULL, item TEXT,
+      amount INTEGER NOT NULL, currency TEXT NOT NULL DEFAULT 'INR', provider_ref TEXT UNIQUE, provider_payment_id TEXT,
+      status TEXT NOT NULL DEFAULT 'created', created_at INTEGER NOT NULL, paid_at INTEGER)`);
+    sql.exec('CREATE INDEX IF NOT EXISTS payments_paid ON payments(paid_at)');
+    sql.exec('CREATE INDEX IF NOT EXISTS payments_provider_payment ON payments(provider_payment_id)');
+    sql.exec(`CREATE TABLE IF NOT EXISTS entitlements (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, item TEXT NOT NULL, source TEXT NOT NULL,
+      payment_id INTEGER, granted_at INTEGER NOT NULL, revoked_at INTEGER)`);
+    sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS entitlements_live ON entitlements(user_id, item) WHERE revoked_at IS NULL');
+    sql.exec('CREATE TABLE IF NOT EXISTS webhook_events (event_id TEXT PRIMARY KEY, received_at INTEGER NOT NULL)');
+    sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_vip_sub ON users(vip_sub_id)');
     if (!hasColumn('sessions', 'last_used')) {
       sql.exec('ALTER TABLE sessions ADD COLUMN last_used INTEGER');
       sql.exec('UPDATE sessions SET last_used = created_at');
@@ -187,8 +200,77 @@ export function openDb(path = 'data/teenpatti.db', { now: clock = Date.now } = {
 
   const put = (k, v) => q('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v);
 
+  const readLook = (json) => {
+    try { return { ...DEFAULT_LOOK, ...JSON.parse(json ?? '{}') }; } catch { return { ...DEFAULT_LOOK }; }
+  };
+  /** Take an item off: its slot goes back to the free default. */
+  const unequip = (userId, item) => {
+    const entry = CATALOG[item];
+    if (!entry || !LOOK_SLOTS.includes(entry.kind)) return;
+    const look = readLook(q('SELECT look_json FROM users WHERE id = ?').get(userId)?.look_json);
+    if (look[entry.kind] === entry.value) {
+      look[entry.kind] = DEFAULT_LOOK[entry.kind];
+      q('UPDATE users SET look_json = ? WHERE id = ?').run(JSON.stringify(look), userId);
+    }
+  };
+  const toPayment = (r) => ({
+    id: r.id, userId: r.user_id, kind: r.kind, item: r.item, amount: r.amount, status: r.status, createdAt: r.created_at, paidAt: r.paid_at,
+  });
+
   const db = {
     raw: sql,
+
+    // ---------- shop (never touches chips or the ledger) ----------
+    createPayment: ({ userId, kind, item = null, amount }) => Number(q(
+      'INSERT INTO payments (user_id, kind, item, amount, created_at) VALUES (?, ?, ?, ?, ?)',
+    ).run(userId, kind, item, amount, now()).lastInsertRowid),
+    setPaymentRef: (id, providerRef) => q('UPDATE payments SET provider_ref = ? WHERE id = ?').run(providerRef, id),
+    /** Paid at the provider. fresh: false when this payment was already marked (a repeated webhook). null: unknown reference. */
+    markPaid: (providerRef, providerPaymentId) => tx(() => {
+      const r = q('SELECT * FROM payments WHERE provider_ref = ?').get(providerRef);
+      if (!r) return null;
+      if (r.status !== 'created') return { payment: toPayment(r), fresh: false };
+      q("UPDATE payments SET status = 'paid', paid_at = ?, provider_payment_id = ? WHERE id = ?").run(now(), providerPaymentId, r.id);
+      return { payment: toPayment(q('SELECT * FROM payments WHERE id = ?').get(r.id)), fresh: true };
+    }),
+    /** Refunded at the provider: the payment's item goes away. null if no paid payment has that id. */
+    markRefunded: (providerPaymentId) => tx(() => {
+      const r = q("SELECT * FROM payments WHERE provider_payment_id = ? AND status = 'paid'").get(providerPaymentId);
+      if (!r) return null;
+      q("UPDATE payments SET status = 'refunded' WHERE id = ?").run(r.id);
+      if (r.item) {
+        q('UPDATE entitlements SET revoked_at = ? WHERE user_id = ? AND item = ? AND payment_id = ? AND revoked_at IS NULL').run(now(), r.user_id, r.item, r.id);
+        unequip(r.user_id, r.item);
+      }
+      return toPayment(q('SELECT * FROM payments WHERE id = ?').get(r.id));
+    }),
+    /** Give an item. false if the account is deleted, the item unknown, or already owned. */
+    grant: (userId, item, source, paymentId = null) => {
+      const u = q('SELECT deleted_at FROM users WHERE id = ?').get(userId);
+      if (!u || u.deleted_at != null || !CATALOG[item]) return false;
+      const r = q('INSERT OR IGNORE INTO entitlements (user_id, item, source, payment_id, granted_at) VALUES (?, ?, ?, ?, ?)')
+        .run(userId, item, source, paymentId, now());
+      return r.changes > 0;
+    },
+    revoke: (userId, item) => tx(() => {
+      q('UPDATE entitlements SET revoked_at = ? WHERE user_id = ? AND item = ? AND revoked_at IS NULL').run(now(), userId, item);
+      unequip(userId, item);
+    }),
+    owned: (userId) => q('SELECT item FROM entitlements WHERE user_id = ? AND revoked_at IS NULL ORDER BY id').all(userId).map((r) => r.item),
+    getLook: (userId) => readLook(q('SELECT look_json FROM users WHERE id = ?').get(userId)?.look_json),
+    setLook: (userId, look) => q('UPDATE users SET look_json = ? WHERE id = ?').run(JSON.stringify(look), userId),
+    setVip: (userId, until, subId) => q('UPDATE users SET vip_until = ?, vip_sub_id = ? WHERE id = ?').run(until, subId, userId),
+    vipUntil: (userId) => q('SELECT vip_until FROM users WHERE id = ?').get(userId)?.vip_until ?? null,
+    getUserByVipSub: (subId) => {
+      const r = q('SELECT id FROM users WHERE vip_sub_id = ?').get(subId);
+      return r ? db.getUser(r.id) : null;
+    },
+    /** true if this webhook event was already handled; records it otherwise. */
+    seenEvent: (eventId) => q('INSERT OR IGNORE INTO webhook_events (event_id, received_at) VALUES (?, ?)').run(eventId, now()).changes === 0,
+    recentPayments: (limit) => q(`SELECT p.*, u.username FROM payments p JOIN users u ON u.id = p.user_id ORDER BY p.id DESC LIMIT ?`)
+      .all(limit).map((r) => ({ ...toPayment(r), username: r.username })),
+    revenueSince: (t) => q("SELECT COALESCE(SUM(amount), 0) AS n FROM payments WHERE status = 'paid' AND paid_at >= ?").get(t).n,
+
     countUsers: () => q('SELECT COUNT(*) AS n FROM users').get().n,
     createUser(username, pinHash, pinSalt, chips, isAdmin) {
       return tx(() => {
