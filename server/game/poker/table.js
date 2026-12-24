@@ -48,6 +48,11 @@ export class PokerTable extends EventEmitter {
   }
 
   handInPlay() { return this.phase === 'playing'; }
+  /** Chips put in by everyone in the hand in play (every pot together); 0 between hands. */
+  currentPot() {
+    if (this.phase !== 'playing' || !this.hand) return 0;
+    return Object.values(this._contributed()).reduce((a, b) => a + b, 0);
+  }
 
   /** Seated, in the hand being played, and not folded. */
   inLiveHand(userId) {

@@ -64,6 +64,8 @@ export class Table extends EventEmitter {
 
   /** The dealer's shift is between hands unless a hand is being played. */
   handInPlay() { return this.phase === 'playing'; }
+  /** Chips in the pot of the hand in play; 0 between hands. */
+  currentPot() { return this.phase === 'playing' ? this.hand?.pot ?? 0 : 0; }
 
   /** Seated, in the hand being played, and not packed. */
   inLiveHand(userId) {
