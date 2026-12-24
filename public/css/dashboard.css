@@ -1,0 +1,36 @@
+/* Owner dashboard at /admin */
+.dash { flex: 1; min-height: 0; overflow: auto; width: min(1080px, 100%); margin: 0 auto; padding: 8px 14px max(24px, env(safe-area-inset-bottom));
+  display: grid; grid-template-columns: 1fr 1fr; align-content: start; gap: 12px; }
+.dash-head, .dash-wide { grid-column: 1 / -1; }
+.dash-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dash-panel { background: var(--panel); border: 1px solid var(--panel-line); border-radius: 12px; padding: 12px 14px; min-width: 0; }
+.dash-panel h2 { margin: 0 0 8px; font-size: .78rem; letter-spacing: .12em; text-transform: uppercase; color: var(--gold); font-weight: 600; }
+.dash-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.dash-stat b { display: block; font-size: 1.7rem; color: var(--gold); font-variant-numeric: tabular-nums; }
+.dash-stat span, .dash-dim { color: var(--ink-dim); font-size: .85rem; }
+.dash-line { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; padding: 3px 0; }
+.dash-line > .dash-dim:first-child { min-width: 7.5em; }
+.dash-line b { font-variant-numeric: tabular-nums; }
+.dash-spark { width: 84px; height: 20px; align-self: center; }
+.dash-online { margin-top: 10px; display: grid; gap: 4px; }
+.dash-spark-wide { width: 100%; height: 40px; }
+.dash-spark path { fill: none; stroke: var(--gold); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.dash-floor, .dash-watch, .dash-players { list-style: none; margin: 0; padding: 0; }
+.dash-table { padding: 8px 0; border-top: 1px solid rgba(255,255,255,.06); }
+.dash-table:first-child { border-top: 0; }
+.dash-table-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
+.dash-link { background: none; border: 0; padding: 0; color: inherit; font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.dash-link:focus-visible { outline: 2px solid var(--gold); }
+.dash-badge { font-size: .8rem; color: var(--ink-dim); margin-left: auto; }
+.dash-badge.live { color: #5fd38d; }
+.dash-badge.warn { color: #f0a35e; }
+.dash-players { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 6px; }
+.dash-players li, .dash-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dash-alert { padding: 8px 0; border-top: 1px solid rgba(255,255,255,.06); display: grid; gap: 6px; }
+.dash-alert:first-child { border-top: 0; }
+.dash .btn-small { padding: .3em .75em; font-size: .8rem; }
+.dash .btn-small.armed { background: #8a2b1d; color: #fff; }
+@media (max-width: 720px) {
+  .dash { grid-template-columns: 1fr; }
+  .dash-stats { grid-template-columns: 1fr 1fr; }
+}

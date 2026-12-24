@@ -28,6 +28,7 @@ with `PORT=4000`.
 | `ADMIN_EMAILS` | Comma-separated Google emails that become admins when they sign in. Keep it out of git. |
 | `TRUST_PROXY` | `1` on Railway: take the visitor's IP from `X-Forwarded-For` (rate limits) and send HSTS. |
 | `SENTRY_DSN` | Optional: report server errors to Sentry. |
+| `TZ` | The server's time zone, e.g. `Asia/Kolkata`. The owner dashboard's "today", daily charts and busiest hours use it. |
 | `DB_PATH`, `DEALERS_DIR`, `BACKUP_DIR` | Where the database, dealer pictures and daily backups go (defaults: on the Railway volume, or `data/`). |
 
 ## Google sign-in setup (once)
@@ -43,7 +44,7 @@ with `PORT=4000`.
 1. Railway → **New Project → Deploy from GitHub repo** → pick this repo. `railway.json` sets the build/start.
 2. On the service, **add a Volume** (any mount path, e.g. `/data`). The DB goes there automatically
    via `RAILWAY_VOLUME_MOUNT_PATH`; without a volume every deploy wipes all accounts and chips.
-3. **Variables:** `GOOGLE_CLIENT_ID`, `ADMIN_EMAILS`, `TRUST_PROXY=1`, and optionally `SENTRY_DSN`.
+3. **Variables:** `GOOGLE_CLIENT_ID`, `ADMIN_EMAILS`, `TRUST_PROXY=1`, `TZ` (e.g. `Asia/Kolkata`), and optionally `SENTRY_DSN`.
 4. **Settings → Networking → Generate Domain** (or add your own), then add it to the Google client's origins.
 5. **Volume → Backups:** turn on scheduled backups. The server also writes a daily copy of the database to
    `backups/` on the volume and keeps the last 7, which covers bad writes but not a lost volume.
@@ -96,9 +97,27 @@ Pick **Poker** in the create form for a No-Limit Texas Hold'em table: the big bl
 - ☰ → **Delete my account** (type your username to confirm; stand up first): your username, email, Google link and chips are removed; hands you played stay in the history without your name.
 - [Terms](public/terms.html) · [Privacy](public/privacy.html) (served at `/terms` and `/privacy`).
 
-## Admin panel
+## Owner dashboard
 
-Admins see a ⚙️ button (or open `/admin`). Admins can run every table. The **table picker** at the top chooses which table the Players, Dealers, Modes at this table and Table settings sections work on; it starts on the main table each time:
+Admins open `/admin` (☰ → **Dashboard**, or ⚙️ from the lobby) to see how the house is doing. It refreshes on its own while it is open; nobody but admins gets these numbers.
+
+- **Live** (every 2 s): players online and today's peak, open tables out of 20, players seated, hands in the last hour.
+- **Growth** (every minute): signups today and this week, players active on each of the last 7 days, and the share of today's players who had played before.
+- **Chip economy · today** (every minute): chips created (signups, refills, admin top-ups), chips removed (tips, deleted accounts), chips in circulation and how much that changed today.
+- **The floor** (every 2 s): every open table with its game, seats taken, hand number, pot and whether a hand is on, paused or the table is about to close. Tap a table to open it. Each seated player has **Remove** (stands them up) and **Ban**; both ask for a second tap. Cards are never shown.
+- **Watchlist:** what needs a look. Each alert clears when it stops being true; **Dismiss** hides it for every admin until then.
+  - **Chip flow:** one player lost 20,000 or more to the same player over 5 or more hands in the last 24 hours (checked every 5 minutes).
+  - **New account dump:** an account up to 48 hours old lost 90% of its starting chips in its first day, 80% of that to one player (checked every 5 minutes).
+  - **Big pot:** a hand with a pot of 50,000 or more (shown for an hour).
+  - **Sign-in burst:** 50 or more refused sign-ins in 10 minutes (shown for an hour).
+  - **Hand not saved:** a table paused because a hand couldn't be saved, until **Resume** saves it.
+- **Popular** (every minute): today's hands by game, the busiest 2 hours over the last 7 days, and today's top 5 winners (banned and deleted players left out).
+
+Online counts are recorded every 5 minutes and kept for 30 days. "Today" starts at midnight in the server's time zone (`TZ`).
+
+## Admin settings
+
+**Settings** on the dashboard, or ⚙️ at a table, opens the admin settings (on that table, if you're at one). Admins can run every table. The **table picker** at the top chooses which table the Players, Dealers, Modes at this table and Table settings sections work on:
 
 - **Add chips** to any player (also works mid-hand — it tops up their balance, not the pot)
 - Reset a forgotten PIN, so a player can link their old account (logs that player out on every device)
@@ -140,7 +159,7 @@ A wild card becomes whatever card makes the best hand, but the three cards of a 
 
 ## Dealers
 
-Each table has one dealer at a time, who works a shift of `dealerShiftHands` hands (default 10). She changes only between hands, just before the next deal, with a "<name> takes over the table" banner. In the admin panel's Dealers section, **Pick next** chooses who takes the next shift, and **Change now** switches at the end of the hand in play (or straight away if no hand is on).
+Each table has one dealer at a time, who works a shift of `dealerShiftHands` hands (default 10). She changes only between hands, just before the next deal, with a "<name> takes over the table" banner. In the admin settings' Dealers section, **Pick next** chooses who takes the next shift, and **Change now** switches at the end of the hand in play (or straight away if no hand is on).
 
 **Tipping:** tap the dealer, or use ☰ → **Tip the dealer**. Amounts are 10, 50 or 100. You can tip while seated and between hands, or after you pack or while sitting out, but not during a live hand or while your last hand is still being saved. Each player can tip once every 3 seconds, and never more than their chips. Tipped chips leave the game: they come off your balance and count as a loss on the leaderboard.
 

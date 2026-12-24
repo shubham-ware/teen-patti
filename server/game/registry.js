@@ -63,6 +63,27 @@ export class TableRegistry extends EventEmitter {
     });
   }
 
+  /**
+   * The owner dashboard's floor: every open table with what is happening at it (never cards).
+   * Main table first, then the busiest. closesInMs: when an idle created table will close by itself.
+   */
+  floor(now) {
+    const rows = this.list().map((row) => {
+      const e = this.entries.get(row.id);
+      const { table } = e;
+      return {
+        ...row,
+        phase: table.phase,
+        handNumber: table.dealtHere ? table.handNumber : 0,
+        pot: table.currentPot(),
+        paused: table.paused ?? null,
+        closesInMs: row.main || e.idleSince == null ? null : Math.max(0, e.idleSince + IDLE_CLOSE_MS - now),
+        players: table.seats.filter((st) => st && !st.leaving).map((st) => ({ userId: st.userId, name: st.name })),
+      };
+    });
+    return rows.sort((a, b) => (b.main - a.main) || (b.seated - a.seated) || (a.id - b.id));
+  }
+
   /** The table where the user has a seat they are not leaving. */
   seatedTableOf(userId) {
     for (const { table } of this.entries.values()) {

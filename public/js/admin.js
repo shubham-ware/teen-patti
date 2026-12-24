@@ -318,10 +318,8 @@ export function createAdmin({ send, getMe, images, getToken }) {
   $('admin-close').addEventListener('click', () => close());
   modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
 
-  function open() { modal.hidden = false; tableId = MAIN; refresh(); }
-  function close() {
-    modal.hidden = true;
-    if (location.pathname === '/admin') history.replaceState(null, '', '/');
-  }
+  /** Opens on the given table (the one you're at), else the main table. */
+  function open(onTable = MAIN) { modal.hidden = false; tableId = onTable; refresh(); }
+  function close() { modal.hidden = true; }
   return { open, close, refresh, isOpen: () => !modal.hidden };
 }

@@ -7,6 +7,7 @@
   <title>Teen Patti</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>♠</text></svg>">
   <link rel="stylesheet" href="/css/ui.css">
+  <link rel="stylesheet" href="/css/dashboard.css">
   <link rel="stylesheet" href="/css/cards.css">
   <link rel="stylesheet" href="/css/table.css">
   <link rel="stylesheet" href="/css/poker.css">
@@ -75,6 +76,7 @@
             <button id="m-stats">My stats</button>
             <button id="m-board" class="narrow-only">Leaderboard</button>
             <button id="m-sound" class="narrow-only">Sound: on</button>
+            <button id="m-dash" hidden>Dashboard</button>
             <button id="m-admin" class="narrow-only" hidden>Admin panel</button>
             <button id="m-mode" hidden>Change mode</button>
             <button id="m-tip">Tip the dealer</button>
@@ -97,6 +99,19 @@
       <div class="lobby-filter" id="lobby-filter" role="group" aria-label="Show tables on"></div>
       <ul class="lobby-list" id="lobby-list"></ul>
       <p class="lobby-empty" id="lobby-empty" hidden></p>
+    </main>
+
+    <main class="dash" id="dash-view" hidden>
+      <div class="dash-head">
+        <h1 class="lobby-title">♠ The house</h1>
+        <button class="btn" id="dash-settings" type="button">Settings</button>
+      </div>
+      <section class="dash-panel dash-wide" aria-label="Live"><h2>Live</h2><div class="dash-stats" id="dash-live"></div><div class="dash-online" id="dash-online"></div></section>
+      <section class="dash-panel" aria-label="Growth"><h2>Growth</h2><div id="dash-growth"></div></section>
+      <section class="dash-panel" aria-label="Chip economy"><h2>Chip economy · today</h2><div id="dash-economy"></div></section>
+      <section class="dash-panel dash-wide" aria-label="The floor"><h2>The floor</h2><ul class="dash-floor" id="dash-floor"></ul></section>
+      <section class="dash-panel" aria-label="Watchlist"><h2>Watchlist</h2><ul class="dash-watch" id="dash-watch"></ul><p class="dash-dim" id="dash-watch-empty">Nothing to look at right now.</p></section>
+      <section class="dash-panel" aria-label="Popular"><h2>Popular</h2><div id="dash-popular"></div></section>
     </main>
 
     <main class="room" id="room" hidden>
