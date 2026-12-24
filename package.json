@@ -1,7 +1,7 @@
 {
   "name": "teen-patti",
   "version": "1.0.0",
-  "description": "Teen Patti for the office LAN — play chips only",
+  "description": "Teen Patti and Hold'em with play chips only — no real money",
   "type": "module",
   "main": "server/index.js",
   "scripts": {
@@ -14,6 +14,7 @@
   "license": "UNLICENSED",
   "private": true,
   "dependencies": {
+    "@sentry/node": "^11.29.0",
     "socket.io": "^4.8.4"
   },
   "devDependencies": {
