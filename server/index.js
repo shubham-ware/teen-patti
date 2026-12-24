@@ -12,7 +12,7 @@ const googleClientId = process.env.GOOGLE_CLIENT_ID || null;
 if (!googleClientId) console.warn('  GOOGLE_CLIENT_ID is not set: nobody can sign in.');
 const adminEmails = (process.env.ADMIN_EMAILS ?? '').split(',').map((e) => e.trim()).filter(Boolean);
 const app = await createApp({
-  port, dbPath, dealersDir, googleClientId, adminEmails,
+  port, dbPath, dealersDir, googleClientId, adminEmails, trustProxy: process.env.TRUST_PROXY === '1',
   ...(googleClientId && { verifyGoogle: createGoogleVerifier({ clientId: googleClientId }).verify }),
 });
 console.log(`  Database: ${dbPath}`);

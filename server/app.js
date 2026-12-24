@@ -13,6 +13,7 @@ import { buildPokerView } from './game/poker/view.js';
 import { TIP_AMOUNTS, TIP_GAP_MS } from './game/dealers.js';
 import { MAX_IMAGE_BYTES, sniffImage, createImageStore } from './dealer-images.js';
 import { createLockout, formatWait } from './lockout.js';
+import { createRateLimit, clientIp } from './rate-limit.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 // Server modules that the browser also uses (no Node APIs inside).
@@ -48,7 +49,7 @@ const unavailableGoogle = async () => { throw Object.assign(new Error('Google si
 
 export async function createApp({
   dbPath = 'data/teenpatti.db', port = 3000, host = '0.0.0.0', timing, dealersDir = 'data/dealers',
-  verifyGoogle = unavailableGoogle, googleClientId = null, adminEmails = [], now = Date.now,
+  verifyGoogle = unavailableGoogle, googleClientId = null, adminEmails = [], now = Date.now, trustProxy = false,
 } = {}) {
   const db = openDb(dbPath);
   const images = createImageStore(dealersDir);
@@ -138,6 +139,7 @@ export async function createApp({
     return signedIn(user, p.email);
   }
 
+  const signInLimit = createRateLimit({ limit: 20, windowMs: 60_000 }); // per IP
   const SIGN_IN = { '/api/google': googleSignIn, '/api/google/create': googleCreate, '/api/google/link': googleLink };
 
   async function api(req, res, path) {
@@ -241,6 +243,10 @@ export async function createApp({
     if (path === '/healthz') {
       res.writeHead(draining ? 503 : 200, { 'content-type': 'text/plain' });
       return res.end(draining ? 'draining' : 'ok');
+    }
+    if (req.method === 'POST' && Object.hasOwn(SIGN_IN, path) && !signInLimit.hit(clientIp(req, trustProxy))) {
+      req.resume();
+      return json(res, 429, { error: 'Slow down' });
     }
     if (req.method === 'POST' && (path === '/api/logout' || Object.hasOwn(SIGN_IN, path))) return api(req, res, path);
     if (req.method === 'GET' && path === '/api/config') return json(res, 200, { googleClientId });
@@ -492,8 +498,10 @@ export async function createApp({
     }
     broadcastLeaderboard();
 
+    const eventLimit = createRateLimit({ limit: 100, windowMs: 5000 }); // this socket's events: 20 a second on average, bursts allowed
     const on = (ev, fn) => socket.on(ev, (payload, ack) => {
       const reply = typeof ack === 'function' ? ack : () => {};
+      if (!eventLimit.hit('all')) return reply({ ok: false, error: 'Slow down' });
       try {
         reply({ ok: true, ...(fn(payload ?? {}) ?? {}) });
       } catch (e) {
