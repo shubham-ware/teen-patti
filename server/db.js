@@ -112,6 +112,9 @@ const toUser = (row) => row && {
   lastRefillAt: row.last_refill_at ?? null,
 };
 
+export const REFILL_BELOW = 10; // fewer chips than this counts as empty
+export const REFILL_TO = 10000;
+const REFILL_GAP_MS = 24 * 60 * 60_000;
 const SESSION_IDLE_MS = 30 * 24 * 60 * 60_000; // a session unused this long ends
 const SESSION_TOUCH_MS = 60 * 60_000; // last_used is written at most this often
 
@@ -197,6 +200,18 @@ export function openDb(path = 'data/teenpatti.db', { now: clock = Date.now } = {
     },
     getUserByGoogleSub: (sub) => toUser(q('SELECT * FROM users WHERE google_sub = ?').get(String(sub))) ?? null,
     linkGoogle: (userId, sub, email) => q('UPDATE users SET google_sub = ?, email = ? WHERE id = ?').run(sub, email, userId),
+    /** Tops an empty account back up to REFILL_TO, at most once every 24 h. Returns the chips added (0: not due). */
+    refill(userId) {
+      return tx(() => {
+        const u = db.getUser(userId);
+        if (!u || u.bannedAt || u.chips >= REFILL_BELOW) return 0;
+        if (u.lastRefillAt != null && now() - u.lastRefillAt < REFILL_GAP_MS) return 0;
+        const add = REFILL_TO - u.chips;
+        q('UPDATE users SET chips = chips + ?, last_refill_at = ? WHERE id = ?').run(add, now(), userId);
+        q('INSERT INTO ledger (user_id, delta, reason, at) VALUES (?, ?, ?, ?)').run(userId, add, 'refill', now());
+        return add;
+      });
+    },
     setBanned: (userId, value) => q('UPDATE users SET banned_at = ? WHERE id = ?').run(value ? now() : null, userId),
     /** The row stays for the hand history and ledger; everything that identifies the player goes. */
     deleteAccount(userId) {
@@ -316,7 +331,7 @@ export function openDb(path = 'data/teenpatti.db', { now: clock = Date.now } = {
         netFromHands: total('hand'),
         sideBetNet: total('sidebet'),
         tips: -total('tip'),
-        topUps: total('admin_add'),
+        topUps: total('admin_add') + total('refill'), // rebuys, not winnings
         startingChips: total('signup'),
         chart,
       };

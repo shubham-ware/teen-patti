@@ -293,6 +293,16 @@ export async function createApp({
   const sendMe = (userId) => {
     if (online.has(userId)) io.to(`user:${userId}`).emit('me', meFor(userId));
   };
+  /** An empty account gets its daily refill; a seat they hold gets it too (as a top-up, like the admin's). */
+  const maybeRefill = (userId) => {
+    if (hasUnsavedHand(userId)) return;
+    const added = db.refill(userId);
+    if (!added) return;
+    registry.seatedTableOf(userId)?.addChips(userId, added);
+    io.to(`user:${userId}`).emit('toast', { text: 'Out of chips — here\'s 10,000. Next refill in 24 hours.' });
+    sendMe(userId);
+    broadcastLeaderboard();
+  };
   const dealersPayload = (table) => {
     const { desk } = table;
     const next = desk.nextDealer;
@@ -430,6 +440,7 @@ export async function createApp({
     try {
       save(r, tableId);
       sendMeToBettors(r);
+      for (const uid of [...Object.keys(r.deltas), ...Object.keys(r.sideDeltas ?? {})]) maybeRefill(Number(uid));
     } catch (e) {
       pendingSaves.set(tableId, r);
       table.unsaved = new Set([...Object.keys(r.deltas), ...Object.keys(r.sideDeltas ?? {})].map(Number));
@@ -487,6 +498,7 @@ export async function createApp({
     socket.data.tableId = null; // the table this socket watches; null: none (the lobby, or not opened yet)
     db.touch(id);
     for (const t of allTables()) t.setConnected(id, true); // a no-op where they have no seat
+    maybeRefill(id);
     socket.emit('me', meFor(id));
     // Alerts already open for this player: a new tab, or one back from a dropped connection, gets them too.
     for (const [tid, prompts] of awayPrompts) {
@@ -738,6 +750,7 @@ export async function createApp({
       db.addChips(id, -amount, 'tip');
       table.addChips(id, -amount, { topUp: false });
       desk.tip({ userId: id, name: u.username, amount });
+      maybeRefill(id);
       // Nothing else may re-render when the gap ends, so push one fresh state then.
       const t = setTimeout(() => { tipTimers.delete(t); if (!closed) broadcastState(table.id); }, TIP_GAP_MS + 20);
       t.unref();
