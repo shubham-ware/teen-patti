@@ -140,7 +140,7 @@ export function createAdmin({ send, getMe, images, getToken }) {
       img.alt = `${d.name} level ${lv}`;
       img.title = `Level ${lv}`;
       img.dataset.level = lv;
-      images?.url({ id: d.id, builtin: false, versions: d.versions }, lv).then((u) => { img.src = u; });
+      images?.url({ id: d.id, versions: d.versions }, lv).then((u) => { if (u) img.src = u; });
       const cell = document.createElement('span');
       cell.className = 'dealer-thumb';
       const rep = document.createElement('button');
@@ -254,7 +254,7 @@ export function createAdmin({ send, getMe, images, getToken }) {
       row.className = 'admin-user';
       row.innerHTML = `
         <div class="info">
-          <b><span class="dot ${u.online ? 'on' : ''}"></span><span class="nm"></span>${u.isAdmin ? '<span class="badge">ADMIN</span>' : ''}</b>
+          <b><span class="dot ${u.online ? 'on' : ''}"></span><span class="nm"></span>${u.isAdmin ? '<span class="badge">ADMIN</span>' : ''}${u.banned ? '<span class="badge badge-red">BANNED</span>' : ''}</b>
           <small>${fmt(u.chips)} chips · ${u.handsWon}/${u.handsPlayed} hands won<span class="at"></span></small>
         </div>
         <div class="ctrl">
@@ -267,6 +267,7 @@ export function createAdmin({ send, getMe, images, getToken }) {
           <button class="btn btn-ghost reset">Reset PIN</button>
           <button class="btn btn-ghost adm">${u.isAdmin ? 'Remove admin' : 'Make admin'}</button>
           ${u.seated && u.id !== me?.id ? '<button class="btn btn-red kick">Remove from seat</button>' : ''}
+          ${u.isAdmin ? '' : `<button class="btn ${u.banned ? 'btn-ghost' : 'btn-red'} ban">${u.banned ? 'Unban' : 'Ban'}</button>`}
         </div>`;
       row.querySelector('.nm').textContent = u.username;
       if (u.seated) row.querySelector('.at').textContent = ` · seated at ${tableNames.get(u.tableId) ?? 'a table'}`;
@@ -291,6 +292,12 @@ export function createAdmin({ send, getMe, images, getToken }) {
         if (!kick.classList.contains('armed')) { kick.classList.add('armed'); kick.textContent = 'Tap again to remove'; return; }
         const r = await send('admin:kick', { userId: u.id });
         if (r.ok) { toast(`${u.username} was removed from the table`); refresh(); } else toast(r.error || 'Could not remove that player', 'err');
+      });
+      const ban = row.querySelector('.ban');
+      ban?.addEventListener('click', async () => {
+        if (!u.banned && !ban.classList.contains('armed')) { ban.classList.add('armed'); ban.textContent = 'Tap again to ban'; return; }
+        const r = await send('admin:ban', { userId: u.id, value: !u.banned });
+        if (r.ok) { toast(u.banned ? `${u.username} can play again` : `${u.username} is banned`); refresh(); } else toast(r.error || 'Could not do that', 'err');
       });
       list.appendChild(row);
     }

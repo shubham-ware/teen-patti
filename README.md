@@ -1,47 +1,60 @@
-# ♠ Teen Patti — office LAN table
+# ♠ Teen Patti
 
-A casino-style Teen Patti table for 5–10 colleagues on the office Wi-Fi.
-Play chips only, no real money. One laptop runs the server; everyone else opens a link
-on their laptop or phone.
+A casino-style Teen Patti (and No-Limit Hold'em) table that anyone can join from a phone or laptop.
+**Play chips only: no real money, no prizes.** Chips can't be bought, sold or cashed out. 18+.
 
-## Run it
+Players sign in with Google. A new account gets 10,000 chips; an empty account (under 10 chips) is
+topped back up to 10,000 by itself, at most once every 24 hours. Refills and admin top-ups are rebuys,
+not winnings.
 
-Needs Node.js 22.5 or newer (built-in SQLite).
+## Run it locally
+
+Needs Node.js 22.13 or newer (built-in SQLite).
 
 ```bash
-cd teen-patti
 npm install
-npm start
+GOOGLE_CLIENT_ID=<your client id> ADMIN_EMAILS=you@example.com npm start
 ```
 
-The server prints the links, for example:
+Open http://localhost:3000 (Google sign-in works on `localhost` and on `https://` sites, not on a bare
+`http://10.x.x.x` address). Data lives in `data/teenpatti.db` (change with `DB_PATH=...`). Use another port
+with `PORT=4000`.
 
-```
-  On this machine:     http://localhost:3000
-  On the office Wi-Fi: http://10.93.120.230:3000
-```
+## Settings (environment variables)
 
-Share the **office Wi-Fi** link with colleagues. On macOS, the first start may show a
-"Do you want node to accept incoming connections?" prompt — click **Allow**, or others
-can't connect. Keep the laptop awake and on the Wi-Fi while people play.
+| Variable | What it does |
+|---|---|
+| `GOOGLE_CLIENT_ID` | The OAuth client id from Google Cloud. Without it nobody can sign in. |
+| `ADMIN_EMAILS` | Comma-separated Google emails that become admins when they sign in. Keep it out of git. |
+| `TRUST_PROXY` | `1` on Railway: take the visitor's IP from `X-Forwarded-For` (rate limits) and send HSTS. |
+| `SENTRY_DSN` | Optional: report server errors to Sentry. |
+| `DB_PATH`, `DEALERS_DIR`, `BACKUP_DIR` | Where the database, dealer pictures and daily backups go (defaults: on the Railway volume, or `data/`). |
 
-Use another port with `PORT=4000 npm start`. Data lives in `data/teenpatti.db`
-(change with `DB_PATH=...`). Delete that file to reset every balance and account.
+## Google sign-in setup (once)
+
+1. Google Cloud console → **APIs & Services → OAuth consent screen**: app name, support email, and the
+   links to `https://<your domain>/privacy` and `/terms`. Publish it (Testing mode only lets listed test users in).
+2. **Credentials → Create credentials → OAuth client ID → Web application.**
+3. **Authorised JavaScript origins:** `https://<your Railway domain>` and `http://localhost:3000`. No redirect URIs are needed.
+4. Copy the client id into `GOOGLE_CLIENT_ID`.
 
 ## Deploy on Railway
 
 1. Railway → **New Project → Deploy from GitHub repo** → pick this repo. `railway.json` sets the build/start.
 2. On the service, **add a Volume** (any mount path, e.g. `/data`). The DB goes there automatically
    via `RAILWAY_VOLUME_MOUNT_PATH`; without a volume every deploy wipes all accounts and chips.
-3. **Settings → Networking → Generate Domain** to get a public URL.
-4. Open it and **create your account right away** — the first account becomes the admin.
+3. **Variables:** `GOOGLE_CLIENT_ID`, `ADMIN_EMAILS`, `TRUST_PROXY=1`, and optionally `SENTRY_DSN`.
+4. **Settings → Networking → Generate Domain** (or add your own), then add it to the Google client's origins.
+5. **Volume → Backups:** turn on scheduled backups. The server also writes a daily copy of the database to
+   `backups/` on the volume and keeps the last 7, which covers bad writes but not a lost volume.
+6. Point an uptime monitor at `https://<your domain>/healthz`.
 
-Keep it at **1 replica**: the table state lives in memory.
+Keep it at **1 replica**: the table state lives in memory. Around 100 players online fits comfortably.
 
 A deploy doesn't cut a hand off: when Railway asks the old server to stop, it deals no new hand,
 lets the hand in play finish (up to ~2 minutes, `drainingSeconds` in `railway.json`), then exits. If
-the hand runs longer it is cancelled and everyone is told their chips are back to where they were.
-The health check is `/healthz`.
+the hand runs longer, or the server crashes, the hand is cancelled and everyone's chips are back to where
+they were before it (chips are saved once per hand, at its end).
 
 ## Leaderboard and stats
 
@@ -77,16 +90,19 @@ Pick **Poker** in the create form for a No-Limit Texas Hold'em table: the big bl
 
 ## Accounts
 
-- Username + 4-digit PIN. **The first account created is the admin.**
-- Log in on as many devices as you like — they all show the same table and you can act from any of them.
-- 5 wrong PINs lock that username for 30 s; each further lockout doubles, up to 15 minutes.
+- **Sign in with Google.** First time: pick a username (2–16 letters, digits, spaces or _; staff-looking names such as "admin" are reserved). Your email is never shown to other players.
+- **Played here before the switch to Google?** After signing in with Google, choose **I played here before**, then enter your old username and 4-digit PIN once. Your chips and stats come with you, and from then on you sign in with Google. 5 wrong PINs lock that username for 30 s; each further lockout doubles, up to 15 minutes. Forgot your PIN? An admin can reset it so you can link.
+- Sign in on as many devices as you like. A sign-in ends after 30 days unused. ☰ → **Log out everywhere** ends all of them.
+- ☰ → **Delete my account** (type your username to confirm; stand up first): your username, email, Google link and chips are removed; hands you played stay in the history without your name.
+- [Terms](public/terms.html) · [Privacy](public/privacy.html) (served at `/terms` and `/privacy`).
 
 ## Admin panel
 
 Admins see a ⚙️ button (or open `/admin`). Admins can run every table. The **table picker** at the top chooses which table the Players, Dealers, Modes at this table and Table settings sections work on; it starts on the main table each time:
 
 - **Add chips** to any player (also works mid-hand — it tops up their balance, not the pot)
-- Reset a forgotten PIN (logs that player out on every device)
+- Reset a forgotten PIN, so a player can link their old account (logs that player out on every device)
+- **Ban / Unban** a player (not an admin): a ban stands them up, logs them out everywhere and stops them signing in
 - **Resume table** — shown only if a finished hand couldn't be saved; the table pauses until it is saved
 - Make / remove admins
 - **Table settings** for the picked table: boot, chaal limit, pot limit, turn timer (apply from the next hand)
@@ -124,7 +140,7 @@ A wild card becomes whatever card makes the best hand, but the three cards of a 
 
 ## Dealers
 
-The table shares one dealer, who works a shift of `dealerShiftHands` hands (default 10). She changes only between hands, just before the next deal, with a "<name> takes over the table" banner. In the admin panel's Dealers section, **Pick next** chooses who takes the next shift, and **Change now** switches at the end of the hand in play (or straight away if no hand is on).
+Each table has one dealer at a time, who works a shift of `dealerShiftHands` hands (default 10). She changes only between hands, just before the next deal, with a "<name> takes over the table" banner. In the admin panel's Dealers section, **Pick next** chooses who takes the next shift, and **Change now** switches at the end of the hand in play (or straight away if no hand is on).
 
 **Tipping:** tap the dealer, or use ☰ → **Tip the dealer**. Amounts are 10, 50 or 100. You can tip while seated and between hands, or after you pack or while sitting out, but not during a live hand or while your last hand is still being saved. Each player can tip once every 3 seconds, and never more than their chips. Tipped chips leave the game: they come off your balance and count as a loss on the leaderboard.
 
@@ -132,7 +148,7 @@ The table shares one dealer, who works a shift of `dealerShiftHands` hands (defa
 
 **Levels:** every `dealerLevelTips` chips (default 100) tipped during a shift raises her a level, up to her highest image. A level never drops during a shift, and resets to 0 when the next shift starts. ☰ → **Show dealer levels** lets you see her level pictures; it is off by default and remembered on that device. With it off you always see level 0, though the level badge still shows once she's past level 0.
 
-**Images:** the admin creates dealers and uploads one image per level, in order, starting at level 0. Images can be replaced. Upload JPEG, PNG or WebP up to 2 MB (the server checks the real file type); 4:5 at 592×756 or larger works best. Images are stored on the Railway volume in a `dealers` folder (or `data/dealers` locally; `DEALERS_DIR` overrides this). They are never in git, and only signed-in players can load them. Riya, the built-in dealer, fills in whenever no uploaded dealer has a level-0 image.
+**Images:** the admin creates dealers and uploads one image per level, in order, starting at level 0. Images can be replaced. Upload JPEG, PNG or WebP up to 2 MB (the server checks the real file type); 4:5 at 592×756 or larger works best. Use only pictures you have the right to use. Images are stored on the Railway volume in a `dealers` folder (or `data/dealers` locally; `DEALERS_DIR` overrides this). They are never in git, and only signed-in players can load them. There is no built-in dealer: until a dealer has a level-0 image, the table shows no dealer and nobody can tip.
 
 ## Develop
 

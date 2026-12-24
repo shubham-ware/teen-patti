@@ -4,14 +4,16 @@ import { join, normalize, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Server } from 'socket.io';
 import { openDb, MAIN_TABLE_ID } from './db.js';
-import { register, login, hashPin, validatePin, publicUser } from './auth.js';
+import { randomBytes } from 'node:crypto';
+import { checkPin, hashPin, validatePin, validateUsername, publicUser } from './auth.js';
 import { TableRegistry, NOT_AT_POKER } from './game/registry.js';
 import { MODES, modeById } from './game/modes.js';
 import { buildView } from './game/view.js';
 import { buildPokerView } from './game/poker/view.js';
-import { TIP_AMOUNTS, TIP_GAP_MS } from './game/dealers.js';
+import { TIP_AMOUNTS, TIP_GAP_MS, NO_DEALER, NO_DEALER_TIP } from './game/dealers.js';
 import { MAX_IMAGE_BYTES, sniffImage, createImageStore } from './dealer-images.js';
 import { createLockout, formatWait } from './lockout.js';
+import { createRateLimit, clientIp } from './rate-limit.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 // Server modules that the browser also uses (no Node APIs inside).
@@ -20,6 +22,20 @@ const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.woff2': 'font/woff2',
 };
+const GSI = 'https://accounts.google.com/gsi/';
+const CSP = [
+  "default-src 'self'",
+  `script-src 'self' ${GSI}client`,
+  `style-src 'self' 'unsafe-inline' ${GSI}style`, // the Google button injects a <style> element
+  `frame-src ${GSI}`,
+  `connect-src 'self' ${GSI}`,
+  "img-src 'self' data: blob:",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+].join('; ');
+/** Pages that aren't the app: path -> file in public/. */
+const PAGES = { '/terms': '/terms.html', '/privacy': '/privacy.html' };
 const SETTING_RANGES = {
   boot: [1, 100000], chaalLimitX: [2, 4096], potLimitX: [4, 1000000], turnSeconds: [10, 120], startingChips: [0, 1000000000],
   dealerShiftHands: [1, 100], dealerLevelTips: [10, 1000000], bigBlind: [2, 100000],
@@ -42,7 +58,13 @@ const teenPattiOnly = (table) => {
   return table;
 };
 
-export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, host = '0.0.0.0', timing, dealersDir = 'data/dealers' } = {}) {
+const PENDING_MS = 10 * 60_000; // a verified Google sign-in waits this long for its username or link
+const unavailableGoogle = async () => { throw Object.assign(new Error('Google sign-in is not set up on this server'), { status: 503 }); };
+
+export async function createApp({
+  dbPath = 'data/teenpatti.db', port = 3000, host = '0.0.0.0', timing, dealersDir = 'data/dealers',
+  verifyGoogle = unavailableGoogle, googleClientId = null, adminEmails = [], now = Date.now, trustProxy = false,
+} = {}) {
   const db = openDb(dbPath);
   const images = createImageStore(dealersDir);
   const registry = new TableRegistry({ db, timing });
@@ -62,10 +84,77 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     let data = '';
     req.on('data', (c) => {
       data += c;
-      if (data.length > 2048) { reject(new Error('Body too large')); req.destroy(); }
+      if (data.length > 8192) { reject(new Error('Body too large')); req.destroy(); }
     });
     req.on('end', () => { try { resolve(JSON.parse(data || '{}')); } catch { reject(new Error('Bad JSON')); } });
   });
+
+  // ---------- sign-in (Google only) ----------
+  const admins = new Set(adminEmails.map((e) => String(e).trim().toLowerCase()).filter(Boolean));
+  const pending = new Map(); // id -> { sub, email, until }: a verified Google account with no player yet
+  const httpError = (message, status) => Object.assign(new Error(message), { status });
+  const takePending = (id, { keep = false } = {}) => {
+    const p = typeof id === 'string' && pending.get(id);
+    if (!p || p.until <= now()) {
+      if (p) pending.delete(id);
+      throw httpError('Sign in with Google again', 400);
+    }
+    if (!keep) pending.delete(id);
+    return p;
+  };
+  /** A session for this player; an email on ADMIN_EMAILS makes them admin. */
+  const signedIn = (user, email) => {
+    if (email && admins.has(email) && !user.isAdmin) db.setAdmin(user.id, true);
+    const fresh = db.getUser(user.id);
+    broadcastLeaderboard();
+    return { token: db.createSession(fresh.id), user: publicUser(fresh) };
+  };
+
+  async function googleSignIn(body) {
+    const { sub, email } = await verifyGoogle(body.credential);
+    const user = db.getUserByGoogleSub(sub);
+    if (user) {
+      if (user.bannedAt) throw httpError('This account is banned', 403);
+      return signedIn(user, email);
+    }
+    if (pending.size > 1000) for (const [k, p] of pending) if (p.until <= now()) pending.delete(k);
+    const id = randomBytes(16).toString('hex');
+    pending.set(id, { sub, email, until: now() + PENDING_MS });
+    return { needsAccount: true, pending: id };
+  }
+
+  function googleCreate(body) {
+    const p = takePending(body.pending, { keep: true });
+    let name;
+    try { name = validateUsername(body.username); } catch (e) { throw httpError(e.message, 400); }
+    if (db.getUserByName(name)) throw httpError('That username is taken', 400);
+    if (db.getUserByGoogleSub(p.sub)) throw httpError('Sign in with Google again', 400); // made in another tab meanwhile
+    pending.delete(body.pending);
+    const user = db.createGoogleUser(name, p.sub, p.email, db.getSettings().startingChips, false);
+    return signedIn(user, p.email);
+  }
+
+  function googleLink(body) {
+    const p = takePending(body.pending, { keep: true });
+    const wait = lockout.waitMs(body.username);
+    if (wait > 0) throw httpError(`Too many attempts — wait ${formatWait(wait)}`, 429);
+    const user = db.getUserByName(String(body.username ?? '').trim());
+    if (!user || !user.pinHash || !checkPin(String(body.pin ?? ''), user.pinHash, user.pinSalt)) {
+      // Only real accounts have a PIN to guess; tracking made-up names would let anyone grow this list.
+      if (user?.pinHash) lockout.fail(body.username);
+      throw httpError('Wrong username or PIN', 401);
+    }
+    lockout.succeed(body.username);
+    if (user.googleSub) throw httpError('That account is already linked to a Google account', 400);
+    if (user.bannedAt) throw httpError('This account is banned', 403);
+    if (db.getUserByGoogleSub(p.sub)) throw httpError('Sign in with Google again', 400);
+    pending.delete(body.pending);
+    db.linkGoogle(user.id, p.sub, p.email);
+    return signedIn(user, p.email);
+  }
+
+  const signInLimit = createRateLimit({ limit: 20, windowMs: 60_000 }); // per IP
+  const SIGN_IN = { '/api/google': googleSignIn, '/api/google/create': googleCreate, '/api/google/link': googleLink };
 
   async function api(req, res, path) {
     let body;
@@ -74,21 +163,12 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       if (typeof body.token === 'string') db.deleteSession(body.token);
       return json(res, 200, { ok: true });
     }
-    const isLogin = path === '/api/login';
-    const wait = isLogin ? lockout.waitMs(body.username) : 0;
-    if (wait > 0) return json(res, 429, { error: `Too many attempts — wait ${formatWait(wait)}` });
     try {
-      const out = isLogin ? login(db, body.username, body.pin) : register(db, body.username, body.pin);
-      if (isLogin) lockout.succeed(body.username);
-      broadcastLeaderboard();
-      return json(res, 200, out);
+      return json(res, 200, await SIGN_IN[path](body));
     } catch (e) {
-      if (isLogin) {
-        // Only real accounts have a PIN to guess; tracking made-up names would let anyone grow this list.
-        if (db.getUserByName(String(body.username ?? '').trim())) lockout.fail(body.username);
-        return json(res, 401, { error: e.message });
-      }
-      return json(res, 400, { error: e.message });
+      const status = e.status ?? 500;
+      if (status === 500) console.error('sign-in failed', e);
+      return json(res, status, { error: status === 500 ? 'Something went wrong' : e.message });
     }
   }
 
@@ -155,15 +235,23 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     res.end(req.method === 'HEAD' ? undefined : data);
   }
 
+  const securityHeaders = (req) => ({
+    'content-security-policy': CSP,
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'strict-origin-when-cross-origin',
+    ...(trustProxy && req.headers['x-forwarded-proto'] === 'https' && { 'strict-transport-security': 'max-age=31536000' }),
+  });
+
   async function serveStatic(req, res, path) {
     let rel;
     try { rel = decodeURIComponent(path); } catch { rel = '/'; }
     if (rel === '/' || rel === '/admin' || /^\/(t|poker)\/\d+$/.test(rel)) rel = '/index.html';
+    else if (Object.hasOwn(PAGES, rel)) rel = PAGES[rel];
     const file = SHARED[rel] ?? normalize(join(PUBLIC_DIR, rel));
     if (!SHARED[rel] && (!file.startsWith(PUBLIC_DIR) || file.includes(`${sep}..`))) { res.writeHead(404); return res.end('Not found'); }
     try {
       const data = await readFile(file);
-      res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
+      res.writeHead(200, { ...securityHeaders(req), 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
       res.end(data);
     } catch {
       res.writeHead(404);
@@ -178,7 +266,12 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       res.writeHead(draining ? 503 : 200, { 'content-type': 'text/plain' });
       return res.end(draining ? 'draining' : 'ok');
     }
-    if (req.method === 'POST' && ['/api/register', '/api/login', '/api/logout'].includes(path)) return api(req, res, path);
+    if (req.method === 'POST' && Object.hasOwn(SIGN_IN, path) && !signInLimit.hit(clientIp(req, trustProxy))) {
+      req.resume();
+      return json(res, 429, { error: 'Slow down' });
+    }
+    if (req.method === 'POST' && (path === '/api/logout' || Object.hasOwn(SIGN_IN, path))) return api(req, res, path);
+    if (req.method === 'GET' && path === '/api/config') return json(res, 200, { googleClientId });
     const up = req.method === 'POST' && /^\/api\/admin\/dealers\/(\d+)\/levels\/(\d+)$/.exec(path);
     if (up) return uploadDealerImage(req, res, up);
     if (path.startsWith('/dealer-img/')) {
@@ -188,6 +281,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       return res.end();
     }
     if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, path);
+    if (path.startsWith('/api/')) return json(res, 404, { error: 'Not found' });
     res.writeHead(405);
     res.end();
   });
@@ -220,6 +314,16 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
   };
   const sendMe = (userId) => {
     if (online.has(userId)) io.to(`user:${userId}`).emit('me', meFor(userId));
+  };
+  /** An empty account gets its daily refill; a seat they hold gets it too (as a top-up, like the admin's). */
+  const maybeRefill = (userId) => {
+    if (hasUnsavedHand(userId)) return;
+    const added = db.refill(userId);
+    if (!added) return;
+    registry.seatedTableOf(userId)?.addChips(userId, added);
+    io.to(`user:${userId}`).emit('toast', { text: 'Out of chips — here\'s 10,000. Next refill in 24 hours.' });
+    sendMe(userId);
+    broadcastLeaderboard();
   };
   const dealersPayload = (table) => {
     const { desk } = table;
@@ -358,6 +462,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     try {
       save(r, tableId);
       sendMeToBettors(r);
+      for (const uid of [...Object.keys(r.deltas), ...Object.keys(r.sideDeltas ?? {})]) maybeRefill(Number(uid));
     } catch (e) {
       pendingSaves.set(tableId, r);
       table.unsaved = new Set([...Object.keys(r.deltas), ...Object.keys(r.sideDeltas ?? {})].map(Number));
@@ -376,7 +481,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
 
   io.use((socket, next) => {
     const user = db.getSessionUser(socket.handshake.auth?.token);
-    if (!user) return next(new Error('unauthorized'));
+    if (!user || user.bannedAt) return next(new Error('unauthorized'));
     socket.data.userId = user.id;
     next();
   });
@@ -415,6 +520,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     socket.data.tableId = null; // the table this socket watches; null: none (the lobby, or not opened yet)
     db.touch(id);
     for (const t of allTables()) t.setConnected(id, true); // a no-op where they have no seat
+    maybeRefill(id);
     socket.emit('me', meFor(id));
     // Alerts already open for this player: a new tab, or one back from a dropped connection, gets them too.
     for (const [tid, prompts] of awayPrompts) {
@@ -426,8 +532,10 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     }
     broadcastLeaderboard();
 
+    const eventLimit = createRateLimit({ limit: 100, windowMs: 5000 }); // this socket's events: 20 a second on average, bursts allowed
     const on = (ev, fn) => socket.on(ev, (payload, ack) => {
       const reply = typeof ack === 'function' ? ack : () => {};
+      if (!eventLimit.hit('all')) return reply({ ok: false, error: 'Slow down' });
       try {
         reply({ ok: true, ...(fn(payload ?? {}) ?? {}) });
       } catch (e) {
@@ -562,7 +670,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
           const at = registry.seatedTableOf(u.id)?.id ?? null;
           return {
             id: u.id, username: u.username, chips: liveChips(u), isAdmin: u.isAdmin, online: online.has(u.id),
-            lastSeen: u.lastSeen, seated: at !== null, tableId: at, handsPlayed: u.handsPlayed, handsWon: u.handsWon,
+            lastSeen: u.lastSeen, seated: at !== null, tableId: at, handsPlayed: u.handsPlayed, handsWon: u.handsWon, banned: !!u.bannedAt,
           };
         }),
         settings,
@@ -655,6 +763,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       const table = teenPattiOnly(seatedAt('Sit down to tip')); // the copy the tip button shows
       const { desk } = table;
       const idx = table.seatOf(id);
+      if (desk.current.id === NO_DEALER.id) throw new Error(NO_DEALER_TIP);
       if (table.inLiveHand(id)) throw new Error('Tip between hands, or after you pack');
       if (table.unsaved.has(id)) throw new Error('Your last hand is still being saved — try again in a moment');
       if (!TIP_AMOUNTS.includes(amount)) throw new Error('Pick 10, 50 or 100');
@@ -664,6 +773,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       db.addChips(id, -amount, 'tip');
       table.addChips(id, -amount, { topUp: false });
       desk.tip({ userId: id, name: u.username, amount });
+      maybeRefill(id);
       // Nothing else may re-render when the gap ends, so push one fresh state then.
       const t = setTimeout(() => { tipTimers.delete(t); if (!closed) broadcastState(table.id); }, TIP_GAP_MS + 20);
       t.unref();
@@ -678,6 +788,37 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       table.stand(userId); // mid-hand: out of the hand now (a poker player with no decision left stays in to the showdown); the seat frees when it ends
       io.to(`user:${userId}`).emit('toast', { text: 'The admin removed you from the table' });
       broadcastLeaderboard();
+    });
+    /** Every session of the player ends and every tab of theirs is cut off. */
+    const signOutEverywhere = (userId) => {
+      db.deleteSessionsForUser(userId);
+      io.in(`user:${userId}`).disconnectSockets(true);
+    };
+    on('admin:ban', ({ userId, value }) => {
+      requireAdmin(socket);
+      const u = db.getUser(userId);
+      if (!u) throw new Error('No such player');
+      if (u.isAdmin) throw new Error('Can\'t ban an admin');
+      db.setBanned(u.id, !!value);
+      if (value) {
+        registry.seatedTableOf(u.id)?.stand(u.id); // mid-hand: out of the hand now; the seat frees when it ends
+        signOutEverywhere(u.id);
+      }
+      broadcastLeaderboard();
+    });
+    on('account:logoutAll', () => {
+      setImmediate(() => signOutEverywhere(id)); // after the ack goes out
+    });
+    on('account:delete', ({ confirm }) => {
+      const u = db.getUser(id);
+      if (String(confirm ?? '').trim().toLowerCase() !== u.username.toLowerCase()) throw new Error('Type your username to confirm');
+      if (registry.seatedTableOf(id)) throw new Error('Stand up first');
+      // Stood up mid-hand, or a side-bet still open: that hand would still move their chips.
+      if (hasAnySeat(id) || registry.sideBetTableOf(id)) throw new Error('Wait for your hand to finish');
+      if (hasUnsavedHand(id)) throw new Error('Your last hand is still being saved — try again in a moment');
+      db.deleteAccount(id);
+      broadcastLeaderboard();
+      setImmediate(() => io.in(`user:${id}`).disconnectSockets(true));
     });
     on('admin:resetPin', ({ userId, pin }) => {
       requireAdmin(socket);

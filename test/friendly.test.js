@@ -2,6 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { io as connect } from 'socket.io-client';
 import { createApp } from '../server/app.js';
+import { fakeGoogle, signUp } from './server-helpers.js';
 import { buildView } from '../server/game/view.js';
 import { setup, sumDeltas } from './helpers.js';
 
@@ -137,12 +138,14 @@ after(async () => {
 });
 
 test('friendly show over sockets: only the asker receives the cards', async () => {
-  const app = await createApp({ dbPath: ':memory:', port: 0, host: '127.0.0.1', timing: { countdown: 50, result: 50, sideshow: 500, friendly: 500 } });
+  const app = await createApp({ dbPath: ':memory:', port: 0, host: '127.0.0.1', timing: { countdown: 50, result: 50, sideshow: 500, friendly: 500 }, verifyGoogle: fakeGoogle });
   apps.push(app);
   const base = `http://127.0.0.1:${app.port}`;
-  const reg = async (name) => (await (await fetch(`${base}/api/register`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: name, pin: '1234' }),
-  })).json()).token;
+  const post = async (path, body) => {
+    const r = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: r.status, body: await r.json() };
+  };
+  const reg = async (name) => (await signUp(app, post, name)).token;
   const sock = (token) => new Promise((resolve, reject) => {
     const s = connect(base, { auth: { token }, transports: ['websocket'], forceNew: true });
     sockets.push(s);

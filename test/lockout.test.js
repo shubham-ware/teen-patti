@@ -1,3 +1,4 @@
+import { hashPin } from '../server/auth.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createLockout, formatWait } from '../server/lockout.js';
@@ -42,24 +43,31 @@ test('formatWait', () => {
   assert.equal(formatWait(61_000), '2 minutes');
 });
 
+const seedOld = (app, name, pin) => {
+  const { hash, salt } = hashPin(pin);
+  app.db.createUser(name, hash, salt, 10000, false);
+};
+const linker = (post) => async (username, pin) => {
+  const { pending } = (await post('/api/google', { credential: `test:g-${Math.random()}` })).body;
+  return post('/api/google/link', { pending, username, pin });
+};
+
 test('HTTP: one user locked out does not lock out another on the same IP', async () => {
-  const { base, register } = await start();
-  await register('Riya');
-  await register('Amit');
-  const login = (username, pin) => fetch(`${base}/api/login`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username, pin }),
-  });
-  for (let i = 0; i < 5; i++) assert.equal((await login('Riya', '0000')).status, 401);
-  const locked = await login('Riya', '1234');
+  const { app, post } = await start();
+  seedOld(app, 'Riya', '1234');
+  seedOld(app, 'Amit', '1234');
+  const link = linker(post);
+  for (let i = 0; i < 5; i++) assert.equal((await link('Riya', '0000')).status, 401);
+  const locked = await link('Riya', '1234');
   assert.equal(locked.status, 429);
-  assert.match((await locked.json()).error, /^Too many attempts — wait 30 seconds$/);
-  assert.equal((await login('Amit', '1234')).status, 200);
+  assert.match(locked.body.error, /^Too many attempts — wait 30 seconds$/);
+  assert.equal((await link('Amit', '1234')).status, 200);
 });
 
-test('HTTP: logins for usernames that do not exist are not tracked (no way to grow the lockout list)', async () => {
-  const { base } = await start();
-  const login = (username) => fetch(`${base}/api/login`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username, pin: '0000' }),
-  });
-  for (let i = 0; i < 6; i++) assert.equal((await login('nobody')).status, 401);
+test('HTTP: links for usernames that do not exist are not tracked (no way to grow the lockout list)', async () => {
+  const { app, post } = await start();
+  const link = linker(post);
+  for (let i = 0; i < 6; i++) assert.equal((await link('nobody', '0000')).status, 401);
+  seedOld(app, 'nobody', '0000');
+  assert.equal((await link('nobody', '0000')).status, 200);
 });
