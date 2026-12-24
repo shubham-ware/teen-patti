@@ -9,19 +9,41 @@ after(async () => {
   for (const a of apps) await a.close();
 });
 
+/** Test stand-in for Google: credential 'test:<sub>' is a verified account <sub>@test.dev; anything else is refused. */
+export const fakeGoogle = async (credential) => {
+  const m = /^test:(.+)$/.exec(String(credential ?? ''));
+  if (!m) throw Object.assign(new Error('Sign in with Google again'), { status: 401 });
+  return { sub: m[1], email: `${m[1].toLowerCase()}@test.dev` };
+};
+
+/**
+ * Sign up through the Google endpoints, the way the browser does. Test fixture: the first account an app gets
+ * is made admin, so tests keep a ready admin (the product itself makes admins only from ADMIN_EMAILS).
+ */
+export async function signUp(app, post, username) {
+  const first = app.db.countUsers() === 0;
+  const g = await post('/api/google', { credential: `test:${username}` });
+  const out = g.body.token ? g.body : (await post('/api/google/create', { pending: g.body.pending, username })).body;
+  if (out.error) throw new Error(out.error);
+  if (first) {
+    app.db.setAdmin(out.user.id, true);
+    out.user.isAdmin = true;
+  }
+  return out;
+}
+
 export const FAST = { countdown: 50, result: 50, sideshow: 500, friendly: 500 };
 
 /** Start an app on a random port with an in-memory DB. Each socket keeps every state and event it gets. */
 export async function start(opts = {}) {
-  const app = await createApp({ dbPath: ':memory:', port: 0, host: '127.0.0.1', timing: FAST, ...opts });
+  const app = await createApp({ dbPath: ':memory:', port: 0, host: '127.0.0.1', timing: FAST, verifyGoogle: fakeGoogle, ...opts });
   apps.push(app);
   const base = `http://127.0.0.1:${app.port}`;
-  const register = async (username) => {
-    const r = await fetch(`${base}/api/register`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username, pin: '1234' }),
-    });
-    return r.json();
+  const post = async (path, body) => {
+    const r = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: r.status, body: await r.json().catch(() => ({})) };
   };
+  const register = (username) => signUp(app, post, username);
   /** Connect, then open table `open` (1 by default; null opens none) and resolve once it is acked. */
   const sock = (token, { open = 1 } = {}) => new Promise((resolve, reject) => {
     const s = connect(base, { auth: { token }, transports: ['websocket'], forceNew: true });
@@ -44,8 +66,12 @@ export async function start(opts = {}) {
     s.on('connect_error', reject);
   });
   /** Register and connect each name; returns sockets in the same order. */
-  const users = async (...names) => Promise.all(names.map(async (n) => sock((await register(n)).token)));
-  return { app, base, register, sock, users };
+  const users = async (...names) => {
+    const tokens = [];
+    for (const n of names) tokens.push((await register(n)).token); // in order: the first one is the admin
+    return Promise.all(tokens.map((t) => sock(t)));
+  };
+  return { app, base, post, register, sock, users };
 }
 
 /** Emit with an ack; an event the server doesn't answer resolves {ok:false} after 2 s instead of hanging. */

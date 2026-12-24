@@ -223,7 +223,7 @@ test('an unexpected upload failure is a 500 that does not leak paths; image GETs
     const notADir = join(dir, 'file');
     writeFileSync(notADir, 'x');
     const { register, base, app } = await start({ dealersDir: notADir });
-    const admin = (await register('admin')).token;
+    const admin = (await register('Boss')).token;
     const id = app.db.createDealer('Asha');
     const origError = console.error;
     const logged = [];
@@ -240,7 +240,7 @@ test('an unexpected upload failure is a 500 that does not leak paths; image GETs
     assert.equal(app.db.listDealers()[0].levels, 0);
 
     const good = await start({ dealersDir: join(dir, 'ok') });
-    const t2 = (await good.register('admin')).token;
+    const t2 = (await good.register('Boss')).token;
     const id2 = good.app.db.createDealer('Bela');
     assert.equal((await fetch(`${good.base}/api/admin/dealers/${id2}/levels/0`, { method: 'POST', headers: { authorization: `Bearer ${t2}` }, body: PNG })).status, 200);
     const img = await fetch(`${good.base}/dealer-img/${id2}/0`, { headers: { authorization: `Bearer ${t2}` } });

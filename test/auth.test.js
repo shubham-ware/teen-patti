@@ -1,17 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../server/db.js';
-import { register, login, validateUsername } from '../server/auth.js';
+import { validateUsername, validatePin, hashPin, checkPin } from '../server/auth.js';
+
+/** A player as the Google flow makes one (sub = name). */
+let subs = 0;
+const register = (db, name) => ({ user: db.createGoogleUser(name, `sub-${++subs}`, `${name}@x.co`, db.getSettings().startingChips, false) });
 
 const fresh = () => openDb(':memory:');
 
-test('register rejects bad usernames and PINs', () => {
-  const db = fresh();
-  assert.throws(() => register(db, 'a', '1234'), /username/i);
-  assert.throws(() => register(db, 'way_too_long_username_x', '1234'), /username/i);
-  assert.throws(() => register(db, 'bad!name', '1234'), /username/i);
-  assert.throws(() => register(db, 'riya', '12a4'), /PIN/);
-  assert.throws(() => register(db, 'riya', '12345'), /PIN/);
+test('validatePin wants exactly 4 digits', () => {
+  assert.throws(() => validatePin('12a4'), /PIN/);
+  assert.throws(() => validatePin('12345'), /PIN/);
+  assert.equal(validatePin('0420'), '0420');
 });
 
 test('validateUsername refuses reserved and malformed names', () => {
@@ -20,32 +21,10 @@ test('validateUsername refuses reserved and malformed names', () => {
   assert.equal(validateUsername('  Riya 2 '), 'Riya 2');
 });
 
-test('first user is admin with starting chips; second is not admin', () => {
-  const db = fresh();
-  const a = register(db, 'Riya', '1234');
-  const b = register(db, 'Amit', '5678');
-  assert.equal(a.user.isAdmin, true);
-  assert.equal(b.user.isAdmin, false);
-  assert.equal(a.user.chips, 10000);
-  assert.ok(a.token.length >= 32);
-});
-
-test('duplicate username rejected case-insensitively', () => {
-  const db = fresh();
-  register(db, 'Riya', '1234');
-  assert.throws(() => register(db, 'riya', '1111'), /taken/i);
-});
-
-test('login checks PIN and returns a working session', () => {
-  const db = fresh();
-  register(db, 'Riya', '1234');
-  assert.throws(() => login(db, 'riya', '0000'), /wrong/i);
-  assert.throws(() => login(db, 'nobody', '0000'), /wrong/i);
-  const { token, user } = login(db, 'RIYA', '1234');
-  assert.equal(user.username, 'Riya');
-  assert.equal(db.getSessionUser(token).id, user.id);
-  db.deleteSession(token);
-  assert.equal(db.getSessionUser(token), null);
+test('checkPin accepts the right PIN only', () => {
+  const { hash, salt } = hashPin('1234');
+  assert.equal(checkPin('1234', hash, salt), true);
+  assert.equal(checkPin('0000', hash, salt), false);
 });
 
 test('applyHandResult updates chips, stats and ledger atomically', () => {

@@ -4,7 +4,8 @@ import { join, normalize, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Server } from 'socket.io';
 import { openDb, MAIN_TABLE_ID } from './db.js';
-import { register, login, hashPin, validatePin, publicUser } from './auth.js';
+import { randomBytes } from 'node:crypto';
+import { checkPin, hashPin, validatePin, validateUsername, publicUser } from './auth.js';
 import { TableRegistry, NOT_AT_POKER } from './game/registry.js';
 import { MODES, modeById } from './game/modes.js';
 import { buildView } from './game/view.js';
@@ -42,7 +43,13 @@ const teenPattiOnly = (table) => {
   return table;
 };
 
-export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, host = '0.0.0.0', timing, dealersDir = 'data/dealers' } = {}) {
+const PENDING_MS = 10 * 60_000; // a verified Google sign-in waits this long for its username or link
+const unavailableGoogle = async () => { throw Object.assign(new Error('Google sign-in is not set up on this server'), { status: 503 }); };
+
+export async function createApp({
+  dbPath = 'data/teenpatti.db', port = 3000, host = '0.0.0.0', timing, dealersDir = 'data/dealers',
+  verifyGoogle = unavailableGoogle, googleClientId = null, adminEmails = [], now = Date.now,
+} = {}) {
   const db = openDb(dbPath);
   const images = createImageStore(dealersDir);
   const registry = new TableRegistry({ db, timing });
@@ -62,10 +69,76 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
     let data = '';
     req.on('data', (c) => {
       data += c;
-      if (data.length > 2048) { reject(new Error('Body too large')); req.destroy(); }
+      if (data.length > 8192) { reject(new Error('Body too large')); req.destroy(); }
     });
     req.on('end', () => { try { resolve(JSON.parse(data || '{}')); } catch { reject(new Error('Bad JSON')); } });
   });
+
+  // ---------- sign-in (Google only) ----------
+  const admins = new Set(adminEmails.map((e) => String(e).trim().toLowerCase()).filter(Boolean));
+  const pending = new Map(); // id -> { sub, email, until }: a verified Google account with no player yet
+  const httpError = (message, status) => Object.assign(new Error(message), { status });
+  const takePending = (id, { keep = false } = {}) => {
+    const p = typeof id === 'string' && pending.get(id);
+    if (!p || p.until <= now()) {
+      if (p) pending.delete(id);
+      throw httpError('Sign in with Google again', 400);
+    }
+    if (!keep) pending.delete(id);
+    return p;
+  };
+  /** A session for this player; an email on ADMIN_EMAILS makes them admin. */
+  const signedIn = (user, email) => {
+    if (email && admins.has(email) && !user.isAdmin) db.setAdmin(user.id, true);
+    const fresh = db.getUser(user.id);
+    broadcastLeaderboard();
+    return { token: db.createSession(fresh.id), user: publicUser(fresh) };
+  };
+
+  async function googleSignIn(body) {
+    const { sub, email } = await verifyGoogle(body.credential);
+    const user = db.getUserByGoogleSub(sub);
+    if (user) {
+      if (user.bannedAt) throw httpError('This account is banned', 403);
+      return signedIn(user, email);
+    }
+    if (pending.size > 1000) for (const [k, p] of pending) if (p.until <= now()) pending.delete(k);
+    const id = randomBytes(16).toString('hex');
+    pending.set(id, { sub, email, until: now() + PENDING_MS });
+    return { needsAccount: true, pending: id };
+  }
+
+  function googleCreate(body) {
+    const p = takePending(body.pending, { keep: true });
+    let name;
+    try { name = validateUsername(body.username); } catch (e) { throw httpError(e.message, 400); }
+    if (db.getUserByName(name)) throw httpError('That username is taken', 400);
+    if (db.getUserByGoogleSub(p.sub)) throw httpError('Sign in with Google again', 400); // made in another tab meanwhile
+    pending.delete(body.pending);
+    const user = db.createGoogleUser(name, p.sub, p.email, db.getSettings().startingChips, false);
+    return signedIn(user, p.email);
+  }
+
+  function googleLink(body) {
+    const p = takePending(body.pending, { keep: true });
+    const wait = lockout.waitMs(body.username);
+    if (wait > 0) throw httpError(`Too many attempts — wait ${formatWait(wait)}`, 429);
+    const user = db.getUserByName(String(body.username ?? '').trim());
+    if (!user || !user.pinHash || !checkPin(String(body.pin ?? ''), user.pinHash, user.pinSalt)) {
+      // Only real accounts have a PIN to guess; tracking made-up names would let anyone grow this list.
+      if (user?.pinHash) lockout.fail(body.username);
+      throw httpError('Wrong username or PIN', 401);
+    }
+    lockout.succeed(body.username);
+    if (user.googleSub) throw httpError('That account is already linked to a Google account', 400);
+    if (user.bannedAt) throw httpError('This account is banned', 403);
+    if (db.getUserByGoogleSub(p.sub)) throw httpError('Sign in with Google again', 400);
+    pending.delete(body.pending);
+    db.linkGoogle(user.id, p.sub, p.email);
+    return signedIn(user, p.email);
+  }
+
+  const SIGN_IN = { '/api/google': googleSignIn, '/api/google/create': googleCreate, '/api/google/link': googleLink };
 
   async function api(req, res, path) {
     let body;
@@ -74,21 +147,12 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       if (typeof body.token === 'string') db.deleteSession(body.token);
       return json(res, 200, { ok: true });
     }
-    const isLogin = path === '/api/login';
-    const wait = isLogin ? lockout.waitMs(body.username) : 0;
-    if (wait > 0) return json(res, 429, { error: `Too many attempts — wait ${formatWait(wait)}` });
     try {
-      const out = isLogin ? login(db, body.username, body.pin) : register(db, body.username, body.pin);
-      if (isLogin) lockout.succeed(body.username);
-      broadcastLeaderboard();
-      return json(res, 200, out);
+      return json(res, 200, await SIGN_IN[path](body));
     } catch (e) {
-      if (isLogin) {
-        // Only real accounts have a PIN to guess; tracking made-up names would let anyone grow this list.
-        if (db.getUserByName(String(body.username ?? '').trim())) lockout.fail(body.username);
-        return json(res, 401, { error: e.message });
-      }
-      return json(res, 400, { error: e.message });
+      const status = e.status ?? 500;
+      if (status === 500) console.error('sign-in failed', e);
+      return json(res, status, { error: status === 500 ? 'Something went wrong' : e.message });
     }
   }
 
@@ -178,7 +242,8 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       res.writeHead(draining ? 503 : 200, { 'content-type': 'text/plain' });
       return res.end(draining ? 'draining' : 'ok');
     }
-    if (req.method === 'POST' && ['/api/register', '/api/login', '/api/logout'].includes(path)) return api(req, res, path);
+    if (req.method === 'POST' && (path === '/api/logout' || Object.hasOwn(SIGN_IN, path))) return api(req, res, path);
+    if (req.method === 'GET' && path === '/api/config') return json(res, 200, { googleClientId });
     const up = req.method === 'POST' && /^\/api\/admin\/dealers\/(\d+)\/levels\/(\d+)$/.exec(path);
     if (up) return uploadDealerImage(req, res, up);
     if (path.startsWith('/dealer-img/')) {
@@ -188,6 +253,7 @@ export async function createApp({ dbPath = 'data/teenpatti.db', port = 3000, hos
       return res.end();
     }
     if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, path);
+    if (path.startsWith('/api/')) return json(res, 404, { error: 'Not found' });
     res.writeHead(405);
     res.end();
   });

@@ -17,7 +17,7 @@ const get = (base, path, token) => fetch(`${base}${path}`, { headers: token ? { 
 async function setup() {
   const dealersDir = mkdtempSync(join(tmpdir(), 'dealers-'));
   const s = await start({ dealersDir });
-  const admin = (await s.register('admin')).token;
+  const admin = (await s.register('Boss')).token;
   const player = (await s.register('player')).token;
   const id = s.app.db.createDealer('Asha');
   return { ...s, dealersDir, admin, player, id };
