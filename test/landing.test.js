@@ -122,3 +122,16 @@ test('share images exist', () => {
   assert.deepEqual(size('public/img/apple-touch-icon.png'), [180, 180]);
   assert.ok(head.includes('<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">'));
 });
+
+test('copy stays true while the shop sells looks and VIP', () => {
+  const t = text(html.slice(html.indexOf('<div class="guide"'), html.indexOf('<footer class="guide-foot"')));
+  for (const bad of [/completely free/i, /there's no real money/i]) assert.ok(!bad.test(t), String(bad));
+  assert.match(t, /can't win money/i);
+  assert.match(text(sectionOf('FAQ')), /optional shop/i);
+  assert.ok(!/no real money/i.test(/<meta name="description" content="([^"]+)">/.exec(head)[1]));
+});
+
+test('side-show step says the other player can refuse', () => {
+  const step = /<li><b>Side-show\.<\/b>([^<]*(?:<[^l][^<]*)*)<\/li>/.exec(sectionOf('How to play'))?.[1] ?? '';
+  assert.match(step, /if they accept/i);
+});
