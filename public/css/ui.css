@@ -67,15 +67,40 @@ input { font: inherit; }
 .icon-btn:hover { background: rgba(255,255,255,.12); }
 
 /* ---------- login ---------- */
+.has-session #login-view { display: none; } /* boot.js: a returning player skips the landing */
 .login {
-  min-height: 100%; display: flex; flex-direction: column; align-items: center;
-  padding: 24px 16px; gap: 10px; position: relative; overflow: auto; height: 100%;
+  display: flex; flex-direction: column; align-items: center;
+  padding: 0 16px; position: relative; overflow: auto; height: 100%;
 }
-/* Center vertically, but scroll (instead of squashing or clipping the top) when the
+/* The first screen is the sign-in, centred; the guide follows below for anyone who scrolls.
+   Centre vertically, but scroll (instead of squashing or clipping the top) when the
    screen is short, e.g. a phone with the keyboard open. */
-.login > * { flex-shrink: 0; max-width: 100%; }
-.login > :first-child { margin-top: auto; }
-.login > :last-child { margin-bottom: auto; }
+.login-hero {
+  min-height: 100%; flex-shrink: 0; width: 100%; padding: 24px 0;
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+}
+.login-hero > * { flex-shrink: 0; max-width: 100%; }
+.login-hero > :first-child { margin-top: auto; }
+.login-hero > :last-child { margin-bottom: auto; }
+.guide-hint { color: var(--ink-dim); font-size: .85rem; text-decoration: none; margin-top: 6px; }
+.guide-hint:hover { color: var(--gold); }
+.guide {
+  width: min(720px, 100%); flex-shrink: 0; padding: 8px 0 40px; color: var(--ink-dim); line-height: 1.55; font-size: .95rem;
+}
+.guide section { background: var(--panel); border: 1px solid var(--panel-line); border-radius: 20px; padding: 18px 22px; margin: 0 0 16px; }
+.guide h2 { font-family: var(--font-display); color: var(--gold); margin: 0 0 8px; font-size: 1.35rem; letter-spacing: .04em; }
+.guide h3 { color: var(--ink); margin: 14px 0 2px; font-size: 1rem; }
+.guide p { margin: 6px 0; }
+.guide b { color: var(--ink); }
+.guide ol, .guide ul { margin: 6px 0; padding-left: 1.3em; }
+.guide li { margin: 6px 0; }
+.guide .ranks { list-style: decimal; }
+.guide .ranks li > span:last-child { display: block; }
+.pcs { display: inline-flex; gap: 4px; margin: 0 6px; vertical-align: middle; }
+.pc { background: #fbf6ea; color: #1b1b1b; border-radius: 5px; padding: 1px 6px; font-size: .85rem; font-weight: 600; line-height: 1.5; }
+.pc.red { color: #c8281e; }
+.guide-foot { text-align: center; font-size: .8rem; }
+.guide-foot a { color: var(--gold); }
 @media (max-height: 640px) {
   .login-fan { height: 84px; }
   .login-fan .card.lg { --w: 3.6rem; }
