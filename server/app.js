@@ -18,6 +18,7 @@ import { MAX_IMAGE_BYTES, sniffImage, createImageStore } from './dealer-images.j
 import { createLockout, formatWait } from './lockout.js';
 import { createRateLimit, clientIp } from './rate-limit.js';
 import { CATALOG, LOOK_SLOTS, DEFAULT_LOOK, PACK_REACTIONS, PACK_ITEM, VIP, itemOf } from './shop/catalog.js';
+import { siteBase, robotsTxt, sitemapXml, isNoindex, COMPRESSIBLE, sendBody } from './seo.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 // Server modules that the browser also uses (no Node APIs inside).
@@ -25,6 +26,7 @@ const SHARED = { '/js/evaluate.js': fileURLToPath(new URL('./game/evaluate.js', 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8',
 };
 const GSI = 'https://accounts.google.com/gsi/';
 const CSP = [
@@ -254,18 +256,26 @@ export async function createApp({
   async function serveStatic(req, res, path) {
     let rel;
     try { rel = decodeURIComponent(path); } catch { rel = '/'; }
-    if (rel === '/' || rel === '/admin' || rel === '/shop' || /^\/(t|poker)\/\d+$/.test(rel)) rel = '/index.html';
+    const noindex = isNoindex(rel);
+    if (rel === '/' || noindex) rel = '/index.html';
     else if (Object.hasOwn(PAGES, rel)) rel = PAGES[rel];
     const file = SHARED[rel] ?? normalize(join(PUBLIC_DIR, rel));
     if (!SHARED[rel] && (!file.startsWith(PUBLIC_DIR) || file.includes(`${sep}..`))) { res.writeHead(404); return res.end('Not found'); }
-    try {
-      const data = await readFile(file);
-      res.writeHead(200, { ...securityHeaders(req), 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
-      res.end(data);
-    } catch {
+    let data;
+    try { data = await readFile(file); } catch {
       res.writeHead(404);
-      res.end('Not found');
+      return res.end('Not found');
     }
+    if (rel === '/index.html') data = Buffer.from(data.toString('utf8').replaceAll('__SITE__', siteBase(publicUrl, req)));
+    const ext = extname(file);
+    sendBody(req, res, 200, {
+      ...securityHeaders(req), 'content-type': MIME[ext] ?? 'application/octet-stream', 'cache-control': 'no-cache',
+      ...(noindex && { 'x-robots-tag': 'noindex' }),
+    }, data, COMPRESSIBLE.has(ext));
+  }
+
+  function serveText(req, res, type, text) {
+    sendBody(req, res, 200, { ...securityHeaders(req), 'content-type': type, 'cache-control': 'no-cache' }, Buffer.from(text), true);
   }
 
   // ---------- shop: Razorpay webhook ----------
@@ -379,6 +389,8 @@ export async function createApp({
       res.writeHead(req.method === 'GET' || req.method === 'HEAD' ? 404 : 405);
       return res.end();
     }
+    if ((req.method === 'GET' || req.method === 'HEAD') && path === '/robots.txt') return serveText(req, res, MIME['.txt'], robotsTxt(siteBase(publicUrl, req)));
+    if ((req.method === 'GET' || req.method === 'HEAD') && path === '/sitemap.xml') return serveText(req, res, MIME['.xml'], sitemapXml(siteBase(publicUrl, req)));
     if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, path);
     if (path.startsWith('/api/')) return json(res, 404, { error: 'Not found' });
     res.writeHead(405);
