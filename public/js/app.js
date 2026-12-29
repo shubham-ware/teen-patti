@@ -173,6 +173,7 @@ const LOGIN_CARDS = ['signin-card', 'signup-form', 'link-form'];
 const showCard = (id) => LOGIN_CARDS.forEach((c) => { $(c).hidden = c !== id; });
 
 function showLogin() {
+  document.documentElement.classList.remove('has-session');
   aways.clear();
   paintAway();
   $('game-view').hidden = true;

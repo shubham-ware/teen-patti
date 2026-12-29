@@ -84,6 +84,7 @@ test('index.html gets the site base', async () => {
   const port = await start();
   const body = (await get(port, '/')).body.toString();
   assert.ok(!body.includes('__SITE__'));
+  assert.ok(body.includes('<link rel="canonical" href="https://x.test/">'));
 });
 
 test('a hostile host never reaches the page', async () => {
