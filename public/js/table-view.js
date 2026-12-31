@@ -5,13 +5,13 @@ import { sfx } from './sound.js';
 import { actionKey } from './action-key.js';
 import { badgeLines } from './mode-text.js';
 import { shownLevel, imageKey, tipSheetShouldClose, tipSheetBlocked } from './dealer-img.js';
-import { hueOf, initials, setChips, showSession } from './seat-ui.js';
+import { hueOf, initials, setChips, showSession, wireSeatRtc, syncSeatRtc } from './seat-ui.js';
 
 const SEATS = 10;
 const $ = (id) => document.getElementById(id);
 
 /** onScreen(): is the table shown the one the page is on? False while another table's screen waits to be replaced. */
-export function createTableView({ send, getMe = () => null, images = null, showLevels = () => false, onScreen = () => true }) {
+export function createTableView({ send, getMe = () => null, images = null, showLevels = () => false, onScreen = () => true, rtc = null }) {
   const area = $('table-area');
   const seatBox = $('seats');
   const spotBox = $('spots');
@@ -69,6 +69,10 @@ export function createTableView({ send, getMe = () => null, images = null, showL
       toast(r.ok ? `${target.name} was removed from the table` : (r.error || 'Could not remove that player'), r.ok ? '' : 'err');
     });
     seatBox.appendChild(seat);
+    wireSeatRtc(seat, {
+      onToggleMic: () => rtc?.toggleMic(view?.tableId),
+      onToggleCam: () => rtc?.toggleCam(view?.tableId),
+    });
     seatEls.push(seat);
 
     const spot = document.createElement('div');
@@ -172,9 +176,9 @@ export function createTableView({ send, getMe = () => null, images = null, showL
       seat.style.left = `${x}px`;
       seat.style.top = `${y}px`;
       seat.style.transform = '';
-      spot.style.left = `${x + 8}px`;
-      spot.style.top = `${y + ph - 7}px`;
-      spot.style.transform = 'translateY(-100%)';
+      spot.style.left = `${x + pw - 2}px`;
+      spot.style.top = `${y + ph - 4}px`;
+      spot.style.transform = 'translate(-100%, -100%)';
     }
   }
 
@@ -232,6 +236,7 @@ export function createTableView({ send, getMe = () => null, images = null, showL
       q('.empty-dot').hidden = v.me.seat === null;
       q('.kick-btn').hidden = true;
       delete q('.chips').dataset.v;
+      syncSeatRtc(el, { userId: null });
       spot.hidden = true;
       return;
     }
@@ -260,6 +265,7 @@ export function createTableView({ send, getMe = () => null, images = null, showL
     kick.hidden = !(getMe()?.isAdmin && !isMe && !s.leaving && (!s.connected || s.sittingOut));
     spot.classList.toggle('mine', isMe);
     q('.dealer-btn').hidden = !s.isDealer || !s.inHand;
+    syncSeatRtc(el, { userId: s.userId, isMe, rtcState: rtc?.getState() });
 
     // status tag
     const tag = q('.tag');
@@ -830,5 +836,13 @@ export function createTableView({ send, getMe = () => null, images = null, showL
     }
   }
 
-  return { render, onEvent, layout, openTip };
+  function syncRtc(rtcState) {
+    if (!view) return;
+    for (let i = 0; i < SEATS; i++) {
+      const s = view.seats[i];
+      syncSeatRtc(seatEls[i], { userId: s?.userId ?? null, isMe: view.me.seat === i, rtcState });
+    }
+  }
+
+  return { render, onEvent, layout, openTip, syncRtc, seatElOf: (i) => seatEls[i] ?? null };
 }

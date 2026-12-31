@@ -61,3 +61,126 @@ export function showSession(e) {
   }
   $('session-modal').hidden = false;
 }
+
+const TIER_TITLES = { high: 'Good connection (HD)', medium: 'Balanced connection', low: 'Low bandwidth — reduced video', audio: 'Poor connection — audio only' };
+
+/** Attach live video, speaking ring, mic badge, net dot and mic/cam controls to a seat element once. */
+export function wireSeatRtc(seatEl, { onToggleMic, onToggleCam } = {}) {
+  const avatar = seatEl.querySelector('.avatar');
+  if (!avatar || avatar.querySelector('.seat-video')) return;
+
+  const video = document.createElement('video');
+  video.className = 'seat-video';
+  video.autoplay = true;
+  video.playsInline = true;
+  video.muted = true; // audio plays via dedicated remote <audio> elements
+  video.hidden = true;
+  avatar.prepend(video);
+
+  const micBadge = document.createElement('span');
+  micBadge.className = 'seat-mic-badge';
+  micBadge.hidden = true;
+  avatar.appendChild(micBadge);
+
+  const netDot = document.createElement('span');
+  netDot.className = 'seat-net-dot';
+  netDot.hidden = true;
+  avatar.appendChild(netDot);
+
+  const controls = document.createElement('div');
+  controls.className = 'seat-rtc';
+  controls.hidden = true;
+  controls.innerHTML = `
+    <button class="seat-rtc-btn mic" type="button" title="Mic on/off" aria-label="Toggle microphone">🎤</button>
+    <button class="seat-rtc-btn cam" type="button" title="Camera on/off" aria-label="Toggle camera">📷</button>`;
+  controls.querySelector('.mic').addEventListener('click', (ev) => { ev.stopPropagation(); onToggleMic?.(); });
+  controls.querySelector('.cam').addEventListener('click', (ev) => { ev.stopPropagation(); onToggleCam?.(); });
+  seatEl.appendChild(controls);
+}
+
+/** Update live camera/mic UI inside an occupied seat box without restarting video playback. */
+export function syncSeatRtc(seatEl, { userId = null, isMe = false, rtcState = null } = {}) {
+  const video = seatEl.querySelector('.seat-video');
+  const micBadge = seatEl.querySelector('.seat-mic-badge');
+  const netDot = seatEl.querySelector('.seat-net-dot');
+  const controls = seatEl.querySelector('.seat-rtc');
+  if (!video || !micBadge || !netDot || !controls) return;
+
+  if (userId == null) {
+    video.hidden = true;
+    if (video.srcObject) video.srcObject = null;
+    micBadge.hidden = true;
+    netDot.hidden = true;
+    controls.hidden = true;
+    seatEl.classList.remove('has-video', 'speaking');
+    return;
+  }
+
+  let stream = null;
+  let showVideo = false;
+  let speaking = false;
+  let micOn = false;
+  let netTier = null;
+
+  if (isMe) {
+    const active = Boolean(rtcState?.active);
+    stream = rtcState?.localStream ?? null;
+    micOn = Boolean(rtcState?.micOn);
+    showVideo = Boolean(active && rtcState?.camOn && stream?.getVideoTracks().some((t) => t.enabled));
+    speaking = Boolean(active && rtcState?.localSpeaking);
+    netTier = active ? (rtcState?.netTier || 'high') : null;
+
+    controls.hidden = false;
+    const micBtn = controls.querySelector('.mic');
+    const camBtn = controls.querySelector('.cam');
+    micBtn.classList.toggle('on', active && micOn);
+    micBtn.classList.toggle('off', active && !micOn);
+    micBtn.textContent = !active || micOn ? '🎤' : '🔇';
+    micBtn.setAttribute('aria-pressed', String(active && micOn));
+    micBtn.title = !active ? 'Turn mic on (join live voice)' : micOn ? 'Mute mic' : 'Unmute mic';
+
+    camBtn.classList.toggle('on', active && Boolean(rtcState?.camOn));
+    camBtn.classList.toggle('off', active && !rtcState?.camOn);
+    camBtn.textContent = !active || rtcState?.camOn ? '📷' : '🚫';
+    camBtn.setAttribute('aria-pressed', String(active && Boolean(rtcState?.camOn)));
+    camBtn.title = !active ? 'Turn camera on (join live video)' : rtcState?.camOn ? 'Turn camera off' : 'Turn camera on';
+    micBadge.hidden = true;
+  } else {
+    controls.hidden = true;
+    const peer = rtcState?.peers?.get(userId) ?? null;
+    if (peer) {
+      stream = peer.stream;
+      micOn = Boolean(peer.audio);
+      const hasLiveVideo = Boolean(peer.stream?.getVideoTracks().length);
+      showVideo = Boolean(peer.video && hasLiveVideo && peer.netTier !== 'audio');
+      speaking = Boolean(peer.speaking);
+      netTier = peer.netTier || 'high';
+      micBadge.hidden = micOn;
+      micBadge.classList.toggle('muted', !micOn);
+      micBadge.textContent = '🔇';
+      micBadge.title = micOn ? 'Mic on' : 'Mic muted';
+    } else {
+      micBadge.hidden = true;
+    }
+  }
+
+  seatEl.classList.toggle('has-video', showVideo);
+  seatEl.classList.toggle('speaking', speaking);
+
+  if (showVideo && stream) {
+    if (video.srcObject !== stream) video.srcObject = stream;
+    video.hidden = false;
+    video.play?.().catch(() => {});
+  } else {
+    video.hidden = true;
+    if (video.srcObject) video.srcObject = null;
+  }
+
+  if (netTier) {
+    netDot.hidden = false;
+    netDot.className = `seat-net-dot ${netTier}`;
+    netDot.title = TIER_TITLES[netTier] || netTier;
+  } else {
+    netDot.hidden = true;
+  }
+}

@@ -4,7 +4,7 @@ import { flyCardBack, flyChips, confetti, banner, speed, toast } from './fx.js';
 import { actionText } from './poker-action-text.js';
 import { sfx } from './sound.js';
 import { potLine } from './poker-pot-line.js';
-import { hueOf, initials, setChips, showSession } from './seat-ui.js';
+import { hueOf, initials, setChips, showSession, wireSeatRtc, syncSeatRtc } from './seat-ui.js';
 
 const SEATS = 9;
 const $ = (id) => document.getElementById(id);
@@ -14,7 +14,7 @@ const BIG_HANDS = new Set(['Royal flush', 'Straight flush', 'Four of a kind']);
  * The poker table screen (#poker-room). Same felt, seats, cards, chips and timer ring as the Teen Patti
  * screen, with its own elements. onScreen(): is the table shown the one the page is on? (see app.js)
  */
-export function createPokerView({ send, getMe = () => null, onScreen = () => true }) {
+export function createPokerView({ send, getMe = () => null, onScreen = () => true, rtc = null }) {
   const area = $('pk-area');
   const seatBox = $('pk-seats');
   const spotBox = $('pk-spots');
@@ -53,6 +53,10 @@ export function createPokerView({ send, getMe = () => null, onScreen = () => tru
     // The table on screen goes with it: the server refuses a tap meant for a table this tab has since left.
     seat.querySelector('.sit-btn').addEventListener('click', () => { if (view && onScreen()) send('sit', { seat: i, tableId: view.tableId }); });
     seatBox.appendChild(seat);
+    wireSeatRtc(seat, {
+      onToggleMic: () => rtc?.toggleMic(view?.tableId),
+      onToggleCam: () => rtc?.toggleCam(view?.tableId),
+    });
     seatEls.push(seat);
 
     const spot = document.createElement('div');
@@ -154,9 +158,9 @@ export function createPokerView({ send, getMe = () => null, onScreen = () => tru
       seat.style.left = `${x}px`;
       seat.style.top = `${y}px`;
       seat.style.transform = '';
-      spot.style.left = `${x + 8}px`;
-      spot.style.top = `${y + ph - 7}px`;
-      spot.style.transform = 'translateY(-100%)';
+      spot.style.left = `${x + pw - 2}px`;
+      spot.style.top = `${y + ph - 4}px`;
+      spot.style.transform = 'translate(-100%, -100%)';
     }
   }
 
@@ -241,6 +245,7 @@ export function createPokerView({ send, getMe = () => null, onScreen = () => tru
       q('.sit-btn').hidden = v.me.seat !== null;
       q('.empty-dot').hidden = v.me.seat === null;
       delete q('.chips').dataset.v;
+      syncSeatRtc(el, { userId: null });
       spot.hidden = true;
       return;
     }
@@ -265,6 +270,7 @@ export function createPokerView({ send, getMe = () => null, onScreen = () => tru
     setChips(q('.chips'), s.chips, v.phase === 'result');
     spot.classList.toggle('mine', isMe);
     q('.dealer-btn').hidden = !s.isButton;
+    syncSeatRtc(el, { userId: s.userId, isMe, rtcState: rtc?.getState() });
     const blind = q('.pk-blind');
     blind.hidden = !(s.inHand && (s.isSmallBlind || s.isBigBlind));
     blind.textContent = s.isBigBlind ? 'BB' : 'SB';
@@ -585,5 +591,13 @@ export function createPokerView({ send, getMe = () => null, onScreen = () => tru
     }
   }
 
-  return { render, onEvent, layout };
+  function syncRtc(rtcState) {
+    if (!view) return;
+    for (let i = 0; i < SEATS; i++) {
+      const s = view.seats[i];
+      syncSeatRtc(seatEls[i], { userId: s?.userId ?? null, isMe: view.me.seat === i, rtcState });
+    }
+  }
+
+  return { render, onEvent, layout, syncRtc, seatElOf: (i) => seatEls[i] ?? null };
 }
