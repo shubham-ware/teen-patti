@@ -617,18 +617,21 @@ $('m-invite').addEventListener('click', async () => {
 });
 $('m-board').addEventListener('click', () => drawer.classList.add('open'));
 
-// Phones in portrait: dock the unified Soundboard quick-chat button inside the right side of #me-slot.
-// Mic & Cam controls live directly inside your self-video preview box (.seat.me .seat-rtc).
+// Phones in portrait: place [video control] [audio control] [soundboard] on the right side of #me-slot.
 const narrowMQ = matchMedia('(max-width: 820px) and (orientation: portrait)');
 const placeReact = () => {
+  const rtcBar = $('rtc-bar');
   const sb = $('sb-menu');
-  if (!sb) return;
   if (narrowMQ.matches) {
     const slot = screen === poker ? $('pk-me-slot') : $('me-slot');
-    if (slot && sb.parentElement !== slot) slot.appendChild(sb);
+    if (slot && rtcBar && rtcBar.parentElement !== slot) slot.appendChild(rtcBar);
+    if (slot && sb && sb.parentElement !== slot) slot.appendChild(sb);
   } else {
     const soundBtn = $('btn-sound');
-    if (soundBtn) soundBtn.before(sb);
+    if (soundBtn) {
+      if (rtcBar) soundBtn.before(rtcBar);
+      if (sb) soundBtn.before(sb);
+    }
   }
 };
 narrowMQ.addEventListener('change', placeReact);
