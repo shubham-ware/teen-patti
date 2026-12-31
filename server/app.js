@@ -19,19 +19,23 @@ import { createLockout, formatWait } from './lockout.js';
 import { createRateLimit, clientIp } from './rate-limit.js';
 import { CATALOG, LOOK_SLOTS, DEFAULT_LOOK, PACK_REACTIONS, PACK_ITEM, VIP, itemOf } from './shop/catalog.js';
 import { siteBase, robotsTxt, sitemapXml, isNoindex, COMPRESSIBLE, sendBody } from './seo.js';
+import { createRtcHub, iceServersFromEnv } from './rtc.js';
+import { SOUNDBOARD_BY_ID, SOUNDBOARD_COOLDOWN_MS } from '../public/js/soundboard-list.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 // Server modules that the browser also uses (no Node APIs inside).
-const SHARED = { '/js/evaluate.js': fileURLToPath(new URL('./game/evaluate.js', import.meta.url)) };
+const SHARED = {
+  '/js/evaluate.js': fileURLToPath(new URL('./game/evaluate.js', import.meta.url)),
+};
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.woff2': 'font/woff2',
-  '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8', '.mp3': 'audio/mpeg', '.wasm': 'application/wasm',
 };
 const GSI = 'https://accounts.google.com/gsi/';
 const CSP = [
   "default-src 'self'",
-  `script-src 'self' ${GSI}client`,
+  `script-src 'self' 'wasm-unsafe-eval' ${GSI}client`,
   `style-src 'self' 'unsafe-inline' ${GSI}style`, // the Google button injects a <style> element
   `frame-src ${GSI}`,
   `connect-src 'self' ${GSI}`,
@@ -71,7 +75,7 @@ const unavailableGoogle = async () => { throw Object.assign(new Error('Google si
 export async function createApp({
   dbPath = 'data/teenpatti.db', port = 3000, host = '0.0.0.0', timing, dealersDir = 'data/dealers',
   verifyGoogle = unavailableGoogle, googleClientId = null, adminEmails = [], now = Date.now, trustProxy = false, dashTiming = {},
-  razorpay = null, vipPlanId = null, donateUrl = null, publicUrl = null,
+  razorpay = null, vipPlanId = null, donateUrl = null, publicUrl = null, iceServers = iceServersFromEnv(),
 } = {}) {
   const db = openDb(dbPath);
   const images = createImageStore(dealersDir);
@@ -81,6 +85,7 @@ export async function createApp({
   const onDealersChanged = () => registry.setRoster(db.listDealers());
   const lockout = createLockout(); // wrong PINs, per username
   const lastReaction = new Map(); // userId -> time of their last reaction
+  const lastSoundboard = new Map(); // userId -> time of their last soundboard clip
 
   // ---------- HTTP ----------
   const json = (res, status, body) => {
@@ -379,7 +384,7 @@ export async function createApp({
       return json(res, 429, { error: 'Slow down' });
     }
     if (req.method === 'POST' && (path === '/api/logout' || Object.hasOwn(SIGN_IN, path))) return api(req, res, path);
-    if (req.method === 'GET' && path === '/api/config') return json(res, 200, { googleClientId, shop: !!razorpay, vip: !!(razorpay && vipPlanId), donateUrl });
+    if (req.method === 'GET' && path === '/api/config') return json(res, 200, { googleClientId, shop: !!razorpay, vip: !!(razorpay && vipPlanId), donateUrl, rtc: { iceServers } });
     if (req.method === 'POST' && path === '/api/razorpay/webhook' && razorpay) return razorpayWebhook(req, res);
     const up = req.method === 'POST' && /^\/api\/admin\/dealers\/(\d+)\/levels\/(\d+)$/.exec(path);
     if (up) return uploadDealerImage(req, res, up);
@@ -399,6 +404,7 @@ export async function createApp({
 
   // ---------- Socket.IO ----------
   const io = new Server(server, { serveClient: true });
+  const rtc = createRtcHub({ io, iceServers });
   const online = new Map(); // userId -> connected socket count
   const watchers = new Map(); // tableId -> Set of sockets watching that table
 
@@ -618,6 +624,7 @@ export async function createApp({
     } else io.to(room).emit('event', e);
   });
   registry.on('closed', (tableId) => {
+    rtc.closeTable(tableId);
     watchlist.clear('unsaved', String(tableId));
     io.to(`table:${tableId}`).emit('tableClosed', { tableId });
     for (const s of watchers.get(tableId) ?? []) {
@@ -750,6 +757,7 @@ export async function createApp({
     broadcastLeaderboard();
 
     const eventLimit = createRateLimit({ limit: 100, windowMs: 5000 }); // this socket's events: 20 a second on average, bursts allowed
+    rtc.attach(socket);
     const on = (ev, fn) => socket.on(ev, (payload, ack) => {
       const reply = typeof ack === 'function' ? ack : () => {};
       if (!eventLimit.hit('all')) return reply({ ok: false, error: 'Slow down' });
@@ -768,6 +776,7 @@ export async function createApp({
     const unwatch = () => {
       const tid = socket.data.tableId;
       if (tid === null) return;
+      rtc.leave(socket);
       socket.leave(`table:${tid}`);
       const set = watchers.get(tid);
       set?.delete(socket);
@@ -885,6 +894,24 @@ export async function createApp({
       if (now - (lastReaction.get(id) ?? 0) < REACT_GAP_MS) return { skipped: true }; // too fast: dropped quietly
       lastReaction.set(id, now);
       io.to(`table:${table.id}`).emit('event', { type: 'reaction', seat, emoji });
+    });
+    on('soundboard:play', ({ soundId }) => {
+      const item = SOUNDBOARD_BY_ID.get(String(soundId ?? ''));
+      if (!item) throw new Error('Unknown sound');
+      const table = seatedAt('Sit down to use the soundboard');
+      const seat = table.seatOf(id);
+      const t = Date.now();
+      if (t - (lastSoundboard.get(id) ?? 0) < SOUNDBOARD_COOLDOWN_MS) return { skipped: true };
+      lastSoundboard.set(id, t);
+      io.to(`table:${table.id}`).emit('event', {
+        type: 'soundboard',
+        seat,
+        userId: id,
+        soundId: item.id,
+        label: item.label,
+        emoji: item.emoji,
+        file: item.file,
+      });
     });
 
     on('mode:propose', ({ modeId }) => teenPattiOnly(seatedAt()).proposeMode(id, modeId));
@@ -1189,6 +1216,7 @@ export async function createApp({
     });
 
     socket.on('disconnect', () => {
+      rtc.leave(socket);
       unwatch();
       dashStopIfEmpty();
       const n = (online.get(id) ?? 1) - 1;
@@ -1207,6 +1235,7 @@ export async function createApp({
   return {
     server, io, db,
     dash: { watchlist },
+    rtc,
     /** The main table. */
     get table() { return registry.get(MAIN_TABLE_ID); },
     tables: registry,

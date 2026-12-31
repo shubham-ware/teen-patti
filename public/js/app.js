@@ -13,6 +13,9 @@ import { createLobby } from './lobby.js';
 import { createDashboard } from './dashboard.js';
 import { createShop } from './shop.js';
 import { sfx, unlock, isMuted, setMuted } from './sound.js';
+import { createRtcClient } from './rtc-client.js';
+import { TIERS } from './rtc-adapt.js';
+import { createSoundboard } from './soundboard.js';
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -41,18 +44,60 @@ function send(event, payload = {}) {
 
 const images = createDealerImages({ getToken: () => store.get('tp-token') });
 const showLevels = () => store.get('tp-dealer-levels') === '1';
+// Live WebRTC video + audio (zero server media relay, adaptive throttling).
+let config = { shop: false, vip: false, donateUrl: null, rtc: { iceServers: [] } };
+const SVG_MIC_ON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="22"/><line x1="8" y1="22" x2="16" y2="22"/></svg>';
+const SVG_MIC_OFF = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="2" y1="2" x2="22" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 10M5 10v0a7 7 0 0 0 11.95 4.95"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" y1="19" x2="12" y2="22"/></svg>';
+const SVG_CAM_ON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><polygon points="22 8 16 12 22 16 22 8"/></svg>';
+const SVG_CAM_OFF = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="2" y1="2" x2="22" y2="22"/><path d="M10.66 6H14a2 2 0 0 1 2 2v2.34l1 1L22 8v8"/><path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2"/></svg>';
+
+const paintRtcBar = (st) => {
+  const bar = $('rtc-bar');
+  if (!bar) return;
+  const atTable = tableOnScreen != null;
+  bar.hidden = !atTable;
+  if (!atTable) return;
+  const mic = $('rtc-mic-btn');
+  const cam = $('rtc-cam-btn');
+  const net = $('rtc-net-label');
+  mic.className = `rtc-pill-btn${st.active ? (st.micOn ? ' on' : ' off') : ''}`;
+  mic.innerHTML = !st.active || st.micOn ? SVG_MIC_ON : SVG_MIC_OFF;
+  mic.title = !st.active ? 'Join live voice' : st.micOn ? 'Mute microphone' : 'Unmute microphone';
+  cam.className = `rtc-pill-btn${st.active ? (st.camOn ? ' on' : ' off') : ''}`;
+  cam.innerHTML = !st.active || st.camOn ? SVG_CAM_ON : SVG_CAM_OFF;
+  cam.title = !st.active ? 'Join live video' : st.camOn ? 'Turn camera off' : 'Turn camera on';
+  net.hidden = !st.active;
+  if (st.active) {
+    net.textContent = TIERS[st.netTier]?.label ?? 'HD';
+    net.className = `rtc-net-label ${st.netTier}`;
+  }
+  const mNoise = $('m-noise');
+  if (mNoise) mNoise.textContent = `Noise filter: ${st.noiseFilterOn ? 'On' : 'Off'}`;
+};
+const rtc = createRtcClient({
+  getSocket: () => socket,
+  getIceServers: () => config.rtc?.iceServers ?? [],
+  onChange: (st) => {
+    paintRtcBar(st);
+    table.syncRtc(st);
+    poker.syncRtc(st);
+  },
+});
 // A seat or side-bet tap counts only once the screen shows the table the page is on (see openRoute).
 const onScreen = () => route.view === 'table' && route.tableId === tableOnScreen;
-const table = createTableView({ send, getMe: () => me, images, showLevels, onScreen });
+const table = createTableView({ send, getMe: () => me, images, showLevels, onScreen, rtc });
 // The poker screen counts as on screen only while it is the screen showing (not behind the lobby or a Teen Patti table).
-const poker = createPokerView({ send, getMe: () => me, onScreen: () => onScreen() && screen === poker });
+const poker = createPokerView({ send, getMe: () => me, onScreen: () => onScreen() && screen === poker, rtc });
+const soundboard = createSoundboard({
+  send,
+  seatElOf: (i) => screen?.seatElOf?.(i) ?? null,
+  onPlayState: (playing) => rtc.setEchoMute(playing),
+});
 const admin = createAdmin({ send, getMe: () => me, images, getToken: () => store.get('tp-token') });
 const stats = createStats({ send });
 const lobby = createLobby({ send, getMe: () => me, onOpenTable: (path) => go(path) });
 const dash = createDashboard({ send, onOpenTable: (path) => go(path), openSettings: () => admin.open() });
 const shop = createShop({ send });
-/** What this server offers: the shop, VIP, a donate link (from /api/config). */
-let config = { shop: false, vip: false, donateUrl: null };
 fetch('/api/config').then((r) => r.json()).then((c) => { config = { ...config, ...c }; updateMenu(); }).catch(() => {});
 let invite = null; // { tableId, url }: the invite link of a private table you created, while you're at it
 
@@ -112,6 +157,7 @@ function showDashScreen() {
 }
 
 function showLobbyScreen() {
+  rtc.leave();
   tableOnScreen = null;
   view = null;
   $('room').hidden = true;
@@ -121,11 +167,13 @@ function showLobbyScreen() {
   $('hand-no').textContent = '';
   // The table's own overlays: a side-show request comes back as the away banner.
   for (const id of ['sideshow-modal', 'tip-sheet', 'mode-modal']) $(id).hidden = true;
+  paintRtcBar(rtc.getState());
   updateMenu();
 }
 
 function showTableScreen(tableId, game) {
   if (tableOnScreen === tableId) return;
+  rtc.onTableChanged(tableId);
   if (logTableId !== tableId) { // the hand log was another table's
     log.length = 0;
     $('log').innerHTML = '';
@@ -138,6 +186,7 @@ function showTableScreen(tableId, game) {
   $('room').hidden = game === 'poker';
   $('poker-room').hidden = game !== 'poker';
   $('btn-tables').hidden = false;
+  paintRtcBar(rtc.getState());
   screen.layout();
 }
 
@@ -283,8 +332,10 @@ $('link-form').addEventListener('submit', async (e) => {
 
 // ---------- game connection ----------
 function connect(token) {
+  rtc.leave();
   socket?.disconnect();
   socket = io({ auth: { token } });
+  rtc.bindSocket(socket);
   socket.on('connect', () => {
     $('login-view').hidden = true;
     $('game-view').hidden = false;
@@ -321,6 +372,7 @@ function connect(token) {
     if (e.type === 'sideBetResult') sideBetToast(e);
     // Sent to you alone (it names its table): a side-bet result from a table you have left shows as the toast only.
     if (e.tableId != null && e.tableId !== tableOnScreen) return;
+    if (e.type === 'soundboard') { soundboard.onEvent(e); return; }
     screen.onEvent(e);
     addLog(e);
   });
@@ -478,6 +530,7 @@ function updateMenu() {
   const s = seat != null ? view.seats[seat] : null;
   const tp = view?.game !== 'poker'; // tips, reactions and modes are Teen Patti only
   $('react-menu').hidden = !s || !tp; // reactions float over your own seat
+  soundboard.setVisible(Boolean(s));
   if (!s || !tp) $('react-pop').hidden = true;
   $('m-stand').hidden = !s;
   $('m-tip').hidden = !view || !tp || !view.dealer; // no dealer uploaded: nobody to tip
@@ -566,15 +619,38 @@ $('m-invite').addEventListener('click', async () => {
 });
 $('m-board').addEventListener('click', () => drawer.classList.add('open'));
 
-// Phones in portrait: the 😀 button sits beside your own seat at the bottom instead of in the top bar.
-const narrowMQ = matchMedia('(max-width: 600px) and (orientation: portrait)');
+// Phones in portrait: dock Mic, Cam, React, and Soundboard into a floating right-edge thumb rail (Option C).
+const narrowMQ = matchMedia('(max-width: 820px) and (orientation: portrait)');
+let thumbRail = null;
 const placeReact = () => {
   const r = $('react-menu');
-  if (narrowMQ.matches) $('me-slot').appendChild(r);
-  else $('btn-sound').before(r);
+  const sb = $('sb-menu');
+  const rtcBar = $('rtc-bar');
+  if (narrowMQ.matches) {
+    if (!thumbRail) {
+      thumbRail = document.createElement('div');
+      thumbRail.id = 'thumb-rail';
+      thumbRail.className = 'thumb-rail';
+      $('game-view').appendChild(thumbRail);
+    }
+    if (rtcBar) thumbRail.appendChild(rtcBar);
+    if (r) thumbRail.appendChild(r);
+    if (sb) thumbRail.appendChild(sb);
+  } else {
+    const soundBtn = $('btn-sound');
+    if (soundBtn) {
+      if (rtcBar) soundBtn.before(rtcBar);
+      if (sb) soundBtn.before(sb);
+      if (r) soundBtn.before(r);
+    }
+  }
 };
 narrowMQ.addEventListener('change', placeReact);
 placeReact();
+$('m-noise')?.addEventListener('click', () => {
+  const on = rtc.toggleNoiseFilter();
+  toast(on ? 'RNNoise noise filter enabled' : 'Noise filter bypassed');
+});
 
 const soundBtn = $('btn-sound');
 const paintSound = () => {
@@ -607,6 +683,7 @@ $('m-stand').addEventListener('click', () => send('stand'));
 $('m-stats').addEventListener('click', () => { if (me) stats.open(me.id); });
 $('m-logout').addEventListener('click', async () => {
   const token = store.get('tp-token');
+  rtc.leave();
   store.del('tp-token');
   socket?.disconnect();
   socket = null;
@@ -632,7 +709,9 @@ $('delete-form').addEventListener('submit', async (e) => {
   $('delete-modal').hidden = true;
 });
 
-document.addEventListener('pointerdown', unlock, { once: false, passive: true });
+$('rtc-mic-btn')?.addEventListener('click', () => { rtc.unlockAudio(); rtc.toggleMic(tableOnScreen); });
+$('rtc-cam-btn')?.addEventListener('click', () => { rtc.unlockAudio(); rtc.toggleCam(tableOnScreen); });
+document.addEventListener('pointerdown', () => { unlock(); rtc.unlockAudio(); }, { once: false, passive: true });
 
 // ---------- boot ----------
 const saved = store.get('tp-token');

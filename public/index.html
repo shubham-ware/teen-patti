@@ -26,6 +26,7 @@
   <link rel="stylesheet" href="/css/cards.css">
   <link rel="stylesheet" href="/css/table.css">
   <link rel="stylesheet" href="/css/poker.css">
+  <link rel="stylesheet" href="/css/rtc.css">
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "VideoGame", "name": "Teen Patti", "url": "__SITE__/", "description": "Play Teen Patti free online with friends. Classic, Muflis, AK47, Joker and Hold'em tables, 10,000 free chips and a daily refill. Play chips only.", "genre": "Card game", "gamePlatform": "Web browser", "applicationCategory": "Game", "operatingSystem": "Any", "inLanguage": "en", "isAccessibleForFree": true, "playMode": "MultiPlayer"}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is it free? Can I win real money?", "acceptedAnswer": {"@type": "Answer", "text": "It's free to play. Every table uses play chips only: you can't win money or prizes, and chips can't be bought, sold or cashed out. An optional shop sells card backs, felts, avatars and VIP; they never give chips or change how a hand plays. You must be 18 or older to play."}}, {"@type": "Question", "name": "How do I get chips?", "acceptedAnswer": {"@type": "Answer", "text": "Every new account starts with 10,000 chips. If you run out, your account is topped back up to 10,000 automatically, once a day."}}, {"@type": "Question", "name": "What's the difference between playing blind and seen?", "acceptedAnswer": {"@type": "Answer", "text": "A blind player hasn't looked at their cards and bets the current stake. Once you look, you're seen and every bet costs twice the stake. Staying blind is cheaper but you're betting without knowing your hand."}}, {"@type": "Question", "name": "What is a side-show?", "acceptedAnswer": {"@type": "Answer", "text": "With three or more players still in, a seen player can ask the seen player before them to compare cards privately. If they accept, the weaker hand packs. On a tie, the player who asked packs."}}, {"@type": "Question", "name": "Can I play with my friends?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Sit at a table in the lobby and send your friends its link. They sign in with Google and join you at the same table."}}, {"@type": "Question", "name": "Is there poker too?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Alongside the Teen Patti tables there are Texas Hold'em tables, played with the same chips."}}, {"@type": "Question", "name": "Do I need to download anything?", "acceptedAnswer": {"@type": "Answer", "text": "No. It runs in your browser on a phone, tablet or computer. Sign in with Google and you're at the table."}}]}</script>
 </head>
@@ -142,6 +143,17 @@
       <div class="hand-no" id="hand-no"></div>
       <div class="topbar-right">
         <div class="my-balance" id="my-balance" title="Your chips"><span class="chip chip-sm"></span><b>0</b></div>
+        <div class="rtc-bar" id="rtc-bar" hidden>
+          <button class="rtc-pill-btn" id="rtc-mic-btn" type="button" title="Toggle microphone" aria-label="Toggle microphone"></button>
+          <button class="rtc-pill-btn" id="rtc-cam-btn" type="button" title="Toggle camera" aria-label="Toggle camera"></button>
+          <span class="rtc-net-label" id="rtc-net-label" hidden>HD</span>
+        </div>
+        <div class="menu" id="sb-menu" hidden>
+          <button class="icon-btn sb-icon-btn" id="btn-sb" title="Soundboard" aria-label="Soundboard quick chat">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          </button>
+          <div class="sb-pop" id="sb-pop" hidden></div>
+        </div>
         <div class="menu" id="react-menu" hidden>
           <button class="icon-btn" id="btn-react" title="React" aria-label="Send a reaction">😀</button>
           <div class="menu-pop react-pop" id="react-pop" hidden>
@@ -165,6 +177,7 @@
             <button id="m-stats">My stats</button>
             <button id="m-board" class="narrow-only">Leaderboard</button>
             <button id="m-sound" class="narrow-only">Sound: on</button>
+            <button id="m-noise">Noise filter: On</button>
             <button id="m-shop" hidden>Shop</button>
             <button id="m-invite" hidden>Copy invite link</button>
             <button id="m-dash" hidden>Dashboard</button>
