@@ -529,9 +529,7 @@ function updateMenu() {
   const seat = view?.me.seat;
   const s = seat != null ? view.seats[seat] : null;
   const tp = view?.game !== 'poker'; // tips, reactions and modes are Teen Patti only
-  $('react-menu').hidden = !s || !tp; // reactions float over your own seat
   soundboard.setVisible(Boolean(s));
-  if (!s || !tp) $('react-pop').hidden = true;
   $('m-stand').hidden = !s;
   $('m-tip').hidden = !view || !tp || !view.dealer; // no dealer uploaded: nobody to tip
   $('m-levels').hidden = !!view && (!tp || !view.dealer);
@@ -619,30 +617,18 @@ $('m-invite').addEventListener('click', async () => {
 });
 $('m-board').addEventListener('click', () => drawer.classList.add('open'));
 
-// Phones in portrait: dock Mic, Cam, React, and Soundboard into a floating right-edge thumb rail (Option C).
+// Phones in portrait: dock the unified Soundboard quick-chat button inside the right side of #me-slot.
+// Mic & Cam controls live directly inside your self-video preview box (.seat.me .seat-rtc).
 const narrowMQ = matchMedia('(max-width: 820px) and (orientation: portrait)');
-let thumbRail = null;
 const placeReact = () => {
-  const r = $('react-menu');
   const sb = $('sb-menu');
-  const rtcBar = $('rtc-bar');
+  if (!sb) return;
   if (narrowMQ.matches) {
-    if (!thumbRail) {
-      thumbRail = document.createElement('div');
-      thumbRail.id = 'thumb-rail';
-      thumbRail.className = 'thumb-rail';
-      $('game-view').appendChild(thumbRail);
-    }
-    if (rtcBar) thumbRail.appendChild(rtcBar);
-    if (r) thumbRail.appendChild(r);
-    if (sb) thumbRail.appendChild(sb);
+    const slot = screen === poker ? $('pk-me-slot') : $('me-slot');
+    if (slot && sb.parentElement !== slot) slot.appendChild(sb);
   } else {
     const soundBtn = $('btn-sound');
-    if (soundBtn) {
-      if (rtcBar) soundBtn.before(rtcBar);
-      if (sb) soundBtn.before(sb);
-      if (r) soundBtn.before(r);
-    }
+    if (soundBtn) soundBtn.before(sb);
   }
 };
 narrowMQ.addEventListener('change', placeReact);
@@ -661,16 +647,6 @@ paintSound();
 const toggleSound = () => { setMuted(!isMuted()); paintSound(); unlock(); sfx.chip(); };
 soundBtn.addEventListener('click', toggleSound);
 $('m-sound').addEventListener('click', toggleSound);
-
-const reactPop = $('react-pop');
-$('btn-react').addEventListener('click', (e) => { e.stopPropagation(); reactPop.hidden = !reactPop.hidden; });
-reactPop.addEventListener('click', (e) => {
-  const b = e.target.closest('button[data-emoji]');
-  if (!b) return;
-  e.stopPropagation();
-  send('react', { emoji: b.dataset.emoji });
-});
-document.addEventListener('click', () => { reactPop.hidden = true; });
 
 const menuPop = $('menu-pop');
 $('btn-menu').addEventListener('click', (e) => { e.stopPropagation(); menuPop.hidden = !menuPop.hidden; });

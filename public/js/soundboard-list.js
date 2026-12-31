@@ -1,5 +1,6 @@
 /** Shared soundboard quick-chat catalog (used by both server validation and client UI). */
-export const SOUNDBOARD_COOLDOWN_MS = 2000;
+export const SOUNDBOARD_COOLDOWN_MS = 5000; // per user
+export const SOUNDBOARD_TABLE_COOLDOWN_MS = 3000; // table-wide anti-spam gap
 
 export const SOUNDBOARD_ITEMS = [
   { id: 'aisa-mat-karo', label: 'Aisa Mat Karo', emoji: '🙏', file: '/sounds/board/aisa-mat-karo.mp3' },

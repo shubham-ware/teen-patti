@@ -1,16 +1,44 @@
-import { SOUNDBOARD_ITEMS, SOUNDBOARD_BY_ID } from './soundboard-list.js';
+import { SOUNDBOARD_ITEMS, SOUNDBOARD_BY_ID, SOUNDBOARD_COOLDOWN_MS } from './soundboard-list.js';
 import { isMuted } from './sound.js';
+import { toast } from './fx.js';
+
+const SVG_MUSIC = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>';
 
 /**
- * Soundboard quick-chat player & popover wired to the existing topbar menu.
- * Respects global mute, caps overlapping playback per user, and shows a brief
- * floating label over the sender's seat box.
+ * Unified soundboard quick-chat player & popover.
+ * Includes anti-spam cooldown countdown, respects global mute, caps overlapping playback
+ * per user, and notifies rtc.setEchoMute so playback never echoes back through the mic.
  */
 export function createSoundboard({ send, seatElOf = () => null, onPlayState = () => {} }) {
   const menu = document.getElementById('sb-menu');
   const btn = document.getElementById('btn-sb');
   const pop = document.getElementById('sb-pop');
   const players = new Map(); // userId -> active HTMLAudioElement
+  let cooldownUntil = 0;
+  let cdTimer = null;
+
+  const paintCooldown = () => {
+    if (!btn) return;
+    const leftMs = cooldownUntil - Date.now();
+    if (leftMs > 0) {
+      const secs = Math.ceil(leftMs / 1000);
+      btn.classList.add('cooling');
+      btn.textContent = `${secs}s`;
+      btn.title = `Soundboard cooling down (${secs}s)`;
+    } else {
+      clearInterval(cdTimer);
+      cdTimer = null;
+      btn.classList.remove('cooling');
+      btn.innerHTML = SVG_MUSIC;
+      btn.title = 'Soundboard';
+    }
+  };
+
+  const startCooldown = (ms = SOUNDBOARD_COOLDOWN_MS) => {
+    cooldownUntil = Math.max(cooldownUntil, Date.now() + ms);
+    if (!cdTimer) cdTimer = setInterval(paintCooldown, 250);
+    paintCooldown();
+  };
 
   if (pop && !pop.childElementCount) {
     for (const item of SOUNDBOARD_ITEMS) {
@@ -22,10 +50,20 @@ export function createSoundboard({ send, seatElOf = () => null, onPlayState = ()
       b.innerHTML = `<span class="sb-em"></span><span class="sb-lbl"></span>`;
       b.querySelector('.sb-em').textContent = item.emoji;
       b.querySelector('.sb-lbl').textContent = item.label;
-      b.addEventListener('click', (ev) => {
+      b.addEventListener('click', async (ev) => {
         ev.stopPropagation();
-        send('soundboard:play', { soundId: item.id });
+        if (Date.now() < cooldownUntil) {
+          toast(`Wait ${Math.ceil((cooldownUntil - Date.now()) / 1000)}s before playing another sound`, 'err');
+          return;
+        }
         pop.hidden = true;
+        const r = await send('soundboard:play', { soundId: item.id });
+        if (r?.skipped && r.retryAfterMs) {
+          startCooldown(r.retryAfterMs);
+          toast(`Soundboard cooling down (${Math.ceil(r.retryAfterMs / 1000)}s)`);
+        } else if (r?.ok) {
+          startCooldown(r.cooldownMs ?? SOUNDBOARD_COOLDOWN_MS);
+        }
       });
       pop.appendChild(b);
     }
@@ -34,9 +72,11 @@ export function createSoundboard({ send, seatElOf = () => null, onPlayState = ()
   if (btn && pop) {
     btn.addEventListener('click', (ev) => {
       ev.stopPropagation();
+      if (Date.now() < cooldownUntil) {
+        toast(`Soundboard cooling down (${Math.ceil((cooldownUntil - Date.now()) / 1000)}s)`);
+        return;
+      }
       pop.hidden = !pop.hidden;
-      const reactPop = document.getElementById('react-pop');
-      if (reactPop) reactPop.hidden = true;
     });
     document.addEventListener('click', () => { pop.hidden = true; });
   }

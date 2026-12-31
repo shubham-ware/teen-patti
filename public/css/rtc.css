@@ -177,6 +177,7 @@
   font-size: .66rem;
   z-index: 5;
 }
+.seat.me:not(.empty) .dealer-btn { top: 34px; }
 .seat:not(.empty) .pk-blind {
   left: 5px;
   bottom: auto;
@@ -227,36 +228,38 @@
 }
 .seat-mic-badge[hidden] { display: none; }
 
-/* Own seat mic & camera toggle buttons tucked cleanly beneath the bezel */
-.seat-rtc {
+/* Own seat mic & camera toggle buttons inside the top-right corner of the self-video box */
+.seat.me .seat-rtc {
   position: absolute;
-  left: 50%;
-  bottom: -15px;
-  transform: translateX(-50%);
+  left: auto;
+  right: 5px;
+  top: 5px;
+  bottom: auto;
+  transform: none;
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   z-index: 8;
 }
 .seat-rtc[hidden] { display: none; }
 .seat-rtc-btn {
-  width: 25px;
-  height: 25px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
-  border: 1.5px solid rgba(232, 194, 106, .7);
-  background: rgba(12, 10, 9, .92);
+  border: 1.5px solid rgba(255, 255, 255, .38);
+  background: rgba(12, 10, 9, .78);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   color: #fff;
-  font-size: .74rem;
-  line-height: 1;
   display: grid;
   place-items: center;
   cursor: pointer;
   padding: 0;
-  box-shadow: 0 3px 8px rgba(0,0,0,.6);
+  box-shadow: 0 2px 6px rgba(0,0,0,.55);
   transition: transform .12s, background .15s, border-color .15s;
 }
 .seat-rtc-btn:hover { transform: scale(1.1); }
-.seat-rtc-btn.on  { background: rgba(22, 163, 74, .95); border-color: #86efac; }
+.seat-rtc-btn.on  { background: rgba(22, 163, 74, .92); border-color: #86efac; }
 .seat-rtc-btn.off { background: rgba(153, 27, 27, .92); border-color: #fca5a5; }
 
 /* Crisp thumb-fan cards styling (Teen Patti 3-card fan & Poker 2-card fan) */
@@ -376,75 +379,55 @@
   background: rgba(232, 194, 106, .18);
   border-color: #f7d982;
 }
-.thumb-rail { display: none; }
+.sb-icon-btn.cooling {
+  opacity: .7;
+  font-size: .76rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  border-color: rgba(248, 113, 113, .6);
+  color: #fecaca;
+}
 
-/* ================= Mobile portrait pods: Option B + Floating Right-Edge Quick-Rail (Option C) ================= */
+/* ================= Mobile portrait pods: Option B + Self-video Mic/Cam + Right-thumb Soundboard ================= */
 @media (orientation: portrait) and (max-width: 820px) {
-  /* Sleek floating right-edge thumb rail with crisp SVG buttons */
-  .thumb-rail {
-    position: fixed;
-    right: 6px;
-    bottom: max(116px, calc(112px + env(safe-area-inset-bottom)));
-    z-index: 40;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 5px;
-    padding: 5px;
-    border-radius: 999px;
-    background: rgba(10, 14, 12, .8);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    border: 1px solid rgba(232, 194, 106, .42);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, .55);
+  /* Mic & Cam live inside your self-video preview box, so hide duplicate topbar RTC bar on mobile */
+  .topbar .rtc-bar { display: none !important; }
+  /* Place the unified Soundboard quick-chat button on the far right of #me-slot for easy thumb access */
+  .me-slot .seat { order: 1; }
+  .me-slot .spot { order: 2; }
+  .me-slot .menu#sb-menu {
+    order: 99;
+    margin-left: auto;
+    position: relative;
+    flex: none;
   }
-  .thumb-rail .rtc-bar {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 5px;
-  }
-  .thumb-rail .rtc-bar[hidden],
-  .thumb-rail .menu[hidden] { display: none; }
-  .thumb-rail .rtc-pill-btn,
-  .thumb-rail .icon-btn {
-    width: 32px;
-    height: 32px;
-    padding: 0;
+  .me-slot .sb-icon-btn {
+    width: 38px;
+    height: 38px;
     border-radius: 50%;
-    display: grid;
-    place-items: center;
-    border: 1.5px solid rgba(232, 194, 106, .55);
-    background: rgba(14, 18, 16, .9);
-    color: #f7f3e8;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, .45);
-  }
-  .thumb-rail .rtc-pill-btn svg,
-  .thumb-rail .icon-btn svg { width: 16px; height: 16px; }
-  .thumb-rail .rtc-pill-btn.on  { background: rgba(22, 163, 74, .92); border-color: #86efac; color: #fff; }
-  .thumb-rail .rtc-pill-btn.off { background: rgba(153, 27, 27, .92); border-color: #fca5a5; color: #fff; }
-  .thumb-rail .sb-icon-btn {
+    border: 1.5px solid #f2cf73;
+    background: rgba(66, 48, 12, .68);
     color: #f7d982;
-    border-color: #f2cf73;
-    background: rgba(66, 48, 12, .65);
-    box-shadow: 0 0 12px rgba(242, 207, 115, .35);
+    box-shadow: 0 0 12px rgba(242, 207, 115, .3);
   }
-  /* Open soundboard & reaction popovers leftward & upward from the thumb rail */
-  .thumb-rail .sb-pop {
+  .me-slot .sb-pop {
     top: auto;
-    bottom: 0;
-    right: calc(100% + 10px);
-    width: min(290px, calc(100vw - 74px));
+    bottom: calc(100% + 10px);
+    right: 0;
+    width: min(300px, calc(100vw - 24px));
     max-height: 52vh;
   }
-  .thumb-rail .react-pop {
-    top: auto;
-    bottom: 0;
-    right: calc(100% + 10px);
+  .me-slot .seat.me .seat-rtc {
+    position: absolute;
+    left: auto;
+    right: 4px;
+    top: 4px;
+    bottom: auto;
+    transform: none;
+    gap: 3px;
   }
-  .thumb-rail:not(:has(> :not([hidden]))) { display: none; }
-  /* Hide the thumb rail on lobby/dashboard screens */
-  body:has(#room[hidden]):has(#poker-room[hidden]) .thumb-rail { display: none; }
+  .me-slot .seat.me .seat-rtc-btn { width: 22px; height: 22px; }
+  .me-slot .seat.me .seat-rtc-btn svg { width: 12px; height: 12px; }
   .seat:not(.empty) {
     transform: none;
     width: var(--pw);

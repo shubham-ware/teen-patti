@@ -20,7 +20,7 @@ import { createRateLimit, clientIp } from './rate-limit.js';
 import { CATALOG, LOOK_SLOTS, DEFAULT_LOOK, PACK_REACTIONS, PACK_ITEM, VIP, itemOf } from './shop/catalog.js';
 import { siteBase, robotsTxt, sitemapXml, isNoindex, COMPRESSIBLE, sendBody } from './seo.js';
 import { createRtcHub, iceServersFromEnv } from './rtc.js';
-import { SOUNDBOARD_BY_ID, SOUNDBOARD_COOLDOWN_MS } from '../public/js/soundboard-list.js';
+import { SOUNDBOARD_BY_ID, SOUNDBOARD_COOLDOWN_MS, SOUNDBOARD_TABLE_COOLDOWN_MS } from '../public/js/soundboard-list.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 // Server modules that the browser also uses (no Node APIs inside).
@@ -86,6 +86,7 @@ export async function createApp({
   const lockout = createLockout(); // wrong PINs, per username
   const lastReaction = new Map(); // userId -> time of their last reaction
   const lastSoundboard = new Map(); // userId -> time of their last soundboard clip
+  const lastTableSoundboard = new Map(); // tableId -> time of the last soundboard clip at that table
 
   // ---------- HTTP ----------
   const json = (res, status, body) => {
@@ -901,8 +902,12 @@ export async function createApp({
       const table = seatedAt('Sit down to use the soundboard');
       const seat = table.seatOf(id);
       const t = Date.now();
-      if (t - (lastSoundboard.get(id) ?? 0) < SOUNDBOARD_COOLDOWN_MS) return { skipped: true };
+      const userWait = SOUNDBOARD_COOLDOWN_MS - (t - (lastSoundboard.get(id) ?? 0));
+      const tableWait = SOUNDBOARD_TABLE_COOLDOWN_MS - (t - (lastTableSoundboard.get(table.id) ?? 0));
+      const waitMs = Math.max(userWait, tableWait);
+      if (waitMs > 0) return { skipped: true, retryAfterMs: waitMs };
       lastSoundboard.set(id, t);
+      lastTableSoundboard.set(table.id, t);
       io.to(`table:${table.id}`).emit('event', {
         type: 'soundboard',
         seat,
@@ -912,6 +917,7 @@ export async function createApp({
         emoji: item.emoji,
         file: item.file,
       });
+      return { cooldownMs: SOUNDBOARD_COOLDOWN_MS };
     });
 
     on('mode:propose', ({ modeId }) => teenPattiOnly(seatedAt()).proposeMode(id, modeId));

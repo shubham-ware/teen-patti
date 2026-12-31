@@ -41,8 +41,15 @@ test('soundboard:play validates id, requires seat, broadcasts to table, and rate
   assert.equal(seen[0].file, '/sounds/board/paisa-hi-paisa.mp3');
   assert.equal(seen[0].seat, 0);
 
-  // Rapid second play is throttled cleanly
+  // Rapid second play by same player is throttled cleanly with retryAfterMs
   const spam = await call(a, 'soundboard:play', { soundId: 'yeah-boy' });
   assert.equal(spam.ok, true);
   assert.equal(spam.skipped, true);
+  assert.ok(spam.retryAfterMs > 0);
+
+  // Table-wide cooldown also blocks immediate chaining by another player
+  const chain = await call(b, 'soundboard:play', { soundId: 'windows-error' });
+  assert.equal(chain.ok, true);
+  assert.equal(chain.skipped, true);
+  assert.ok(chain.retryAfterMs > 0);
 });
